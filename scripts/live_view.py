@@ -445,6 +445,14 @@ class LiveViewServer(ThreadingHTTPServer):
         super().__init__(address, handler)
 
 
+def create_server(data_directory, port=PORT):
+    return LiveViewServer(
+        ("127.0.0.1", port),
+        LiveViewHandler,
+        LiveView(data_directory),
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-directory", required=True)
@@ -456,7 +464,7 @@ def main(argv=None):
     data_directory = Path(arguments.data_directory)
     data_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_directory, 0o700)
-    server = LiveViewServer(("127.0.0.1", arguments.port), LiveView(data_directory), LiveViewHandler)
+    server = create_server(data_directory, arguments.port)
     signal.signal(signal.SIGTERM, handle_shutdown_signal)
     logging.info("Live-view control service listening on localhost:%s.", arguments.port)
     try:

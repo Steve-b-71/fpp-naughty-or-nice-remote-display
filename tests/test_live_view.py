@@ -78,6 +78,14 @@ class LiveViewValidationTests(unittest.TestCase):
     def test_live_view_starts_inactive(self):
         self.assertFalse(live_view.LiveView(Path("unused")).status()["active"])
 
+    def test_server_uses_http_handler_and_live_view_instance(self):
+        server = live_view.create_server(Path("unused"), port=0)
+        try:
+            self.assertIs(server.RequestHandlerClass, live_view.LiveViewHandler)
+            self.assertIsInstance(server.live_view, live_view.LiveView)
+        finally:
+            server.server_close()
+
     def test_interrupted_stream_disables_its_model_during_recovery(self):
         with tempfile.TemporaryDirectory() as directory:
             live_view.save_stream_state(directory, "HDMI Live View")
