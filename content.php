@@ -258,7 +258,7 @@ function non_trigger_worker($settings, &$error)
 
 $errors = array();
 $notice = '';
-$settings = non_read_settings();
+$pluginSettings = non_read_settings();
 $modelError = '';
 $models = non_get_models($modelError);
 
@@ -282,12 +282,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($encoded === false || !WriteSettingToFile('Settings', $encoded, NON_PLUGIN_NAME)) {
                 $errors[] = 'FPP could not save the plugin settings.';
             } else {
-                $settings = $submitted;
+                $pluginSettings = $submitted;
                 if ($action === 'save') {
                     $notice = 'Settings saved.';
                 } else {
                     $triggerError = '';
-                    if (non_trigger_worker($settings, $triggerError)) {
+                    if (non_trigger_worker($pluginSettings, $triggerError)) {
                         $notice = 'Capture requested. The overlay will return to the show after its configured duration.';
                     } else {
                         $errors[] = $triggerError;
@@ -345,10 +345,10 @@ function non_selected($actual, $expected)
                     <select class="form-control" id="camera" name="camera">
                         <?php
                         $cameras = glob('/dev/video[0-9]*') ?: array();
-                        $cameraOptions = array_unique(array_merge(array($settings['camera']), $cameras, array('/dev/video0')));
+                        $cameraOptions = array_unique(array_merge(array($pluginSettings['camera']), $cameras, array('/dev/video0')));
                         foreach ($cameraOptions as $camera):
                         ?>
-                            <option value="<?php echo non_h($camera); ?>"<?php echo non_selected($settings['camera'], $camera); ?>>
+                            <option value="<?php echo non_h($camera); ?>"<?php echo non_selected($pluginSettings['camera'], $camera); ?>>
                                 <?php echo non_h($camera); ?><?php echo file_exists($camera) ? '' : ' (not currently detected)'; ?>
                             </option>
                         <?php endforeach; ?>
@@ -361,7 +361,7 @@ function non_selected($actual, $expected)
                 <div class="col-sm-9">
                     <select class="form-control" id="resolution" name="resolution">
                         <?php foreach (array('320x240', '640x480', '1280x720') as $resolution): ?>
-                            <option value="<?php echo non_h($resolution); ?>"<?php echo non_selected($settings['resolution'], $resolution); ?>>
+                            <option value="<?php echo non_h($resolution); ?>"<?php echo non_selected($pluginSettings['resolution'], $resolution); ?>>
                                 <?php echo non_h($resolution); ?>
                             </option>
                         <?php endforeach; ?>
@@ -378,7 +378,7 @@ function non_selected($actual, $expected)
                             $modelName = isset($model['Name']) ? $model['Name'] : '';
                             $modelActive = isset($model['isActive']) && (int)$model['isActive'] !== 0;
                             ?>
-                            <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($settings['model'], $modelName); ?>>
+                            <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($pluginSettings['model'], $modelName); ?>>
                                 <?php echo non_h($modelName); ?><?php echo $modelActive ? ' (active — choose a dedicated disabled model)' : ''; ?>
                             </option>
                         <?php endforeach; ?>
@@ -394,32 +394,32 @@ function non_selected($actual, $expected)
                 <label class="col-sm-3 control-label" for="verdictMode">Verdict</label>
                 <div class="col-sm-9">
                     <select class="form-control" id="verdictMode" name="verdictMode">
-                        <option value="random"<?php echo non_selected($settings['verdictMode'], 'random'); ?>>Random Naughty or Nice</option>
-                        <option value="naughty"<?php echo non_selected($settings['verdictMode'], 'naughty'); ?>>Always Naughty</option>
-                        <option value="nice"<?php echo non_selected($settings['verdictMode'], 'nice'); ?>>Always Nice</option>
+                        <option value="random"<?php echo non_selected($pluginSettings['verdictMode'], 'random'); ?>>Random Naughty or Nice</option>
+                        <option value="naughty"<?php echo non_selected($pluginSettings['verdictMode'], 'naughty'); ?>>Always Naughty</option>
+                        <option value="nice"<?php echo non_selected($pluginSettings['verdictMode'], 'nice'); ?>>Always Nice</option>
                     </select>
                 </div>
             </div>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="naughtyCaption">Naughty caption</label>
                 <div class="col-sm-9">
-                    <input class="form-control" id="naughtyCaption" name="naughtyCaption" type="text" maxlength="100" required value="<?php echo non_h($settings['naughtyCaption']); ?>">
+                    <input class="form-control" id="naughtyCaption" name="naughtyCaption" type="text" maxlength="100" required value="<?php echo non_h($pluginSettings['naughtyCaption']); ?>">
                 </div>
             </div>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="niceCaption">Nice caption</label>
                 <div class="col-sm-9">
-                    <input class="form-control" id="niceCaption" name="niceCaption" type="text" maxlength="100" required value="<?php echo non_h($settings['niceCaption']); ?>">
+                    <input class="form-control" id="niceCaption" name="niceCaption" type="text" maxlength="100" required value="<?php echo non_h($pluginSettings['niceCaption']); ?>">
                 </div>
             </div>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="frameStyle">Frame style</label>
                 <div class="col-sm-9">
                     <select class="form-control" id="frameStyle" name="frameStyle">
-                        <option value="classic"<?php echo non_selected($settings['frameStyle'], 'classic'); ?>>Classic gold</option>
-                        <option value="candy-cane"<?php echo non_selected($settings['frameStyle'], 'candy-cane'); ?>>Candy cane</option>
-                        <option value="minimal"<?php echo non_selected($settings['frameStyle'], 'minimal'); ?>>Minimal</option>
-                        <option value="none"<?php echo non_selected($settings['frameStyle'], 'none'); ?>>No frame</option>
+                        <option value="classic"<?php echo non_selected($pluginSettings['frameStyle'], 'classic'); ?>>Classic gold</option>
+                        <option value="candy-cane"<?php echo non_selected($pluginSettings['frameStyle'], 'candy-cane'); ?>>Candy cane</option>
+                        <option value="minimal"<?php echo non_selected($pluginSettings['frameStyle'], 'minimal'); ?>>Minimal</option>
+                        <option value="none"<?php echo non_selected($pluginSettings['frameStyle'], 'none'); ?>>No frame</option>
                     </select>
                 </div>
             </div>
@@ -427,7 +427,7 @@ function non_selected($actual, $expected)
                 <label class="col-sm-3 control-label" for="duration">Display duration</label>
                 <div class="col-sm-9">
                     <div class="input-group">
-                        <input class="form-control" id="duration" name="duration" type="number" min="1" max="60" required value="<?php echo non_h($settings['duration']); ?>">
+                        <input class="form-control" id="duration" name="duration" type="number" min="1" max="60" required value="<?php echo non_h($pluginSettings['duration']); ?>">
                         <span class="input-group-addon">seconds</span>
                     </div>
                     <p class="help-block">FPP's timed Image effect clears and disables the model after this interval. Maximum 60 seconds.</p>
