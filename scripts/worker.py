@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import logging.handlers
+import math
 import os
 from pathlib import Path
 import random
@@ -36,7 +37,7 @@ MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
 VERDICT_MODES = {"random", "naughty", "nice"}
-FRAME_STYLES = {"classic", "candy-cane", "minimal", "none"}
+FRAME_STYLES = {"classic", "candy-cane", "holly", "snowflakes", "minimal", "none"}
 GPIO_PINS = {0, *range(2, 28)}
 
 
@@ -337,6 +338,97 @@ def wrap_caption(draw, text, font, max_width):
     return lines[:2]
 
 
+def draw_holly_leaf(draw, center_x, center_y, angle, length, half_width):
+    radians = math.radians(angle)
+    direction_x = math.cos(radians)
+    direction_y = math.sin(radians)
+    perpendicular_x = -direction_y
+    perpendicular_y = direction_x
+    points = (
+        (center_x, center_y),
+        (center_x + direction_x * length * 0.45 + perpendicular_x * half_width,
+         center_y + direction_y * length * 0.45 + perpendicular_y * half_width),
+        (center_x + direction_x * length, center_y + direction_y * length),
+        (center_x + direction_x * length * 0.55 - perpendicular_x * half_width * 0.7,
+         center_y + direction_y * length * 0.55 - perpendicular_y * half_width * 0.7),
+    )
+    draw.polygon(points, fill=(24, 112, 52, 245))
+    draw.line(
+        (center_x, center_y, center_x + direction_x * length * 0.8, center_y + direction_y * length * 0.8),
+        fill=(113, 183, 91, 255),
+        width=max(1, int(half_width // 5)),
+    )
+
+
+def draw_holly_cluster(draw, center_x, center_y, size, orientation):
+    leaf_length = max(4, size * 1.8)
+    leaf_width = max(2, size * 0.6)
+    for angle_offset in (-48, 0, 48):
+        draw_holly_leaf(
+            draw,
+            center_x,
+            center_y,
+            orientation + angle_offset,
+            leaf_length,
+            leaf_width,
+        )
+
+    berry_radius = max(1, size * 0.2)
+    for offset_x, offset_y in ((-0.35, -0.15), (0.25, -0.25), (0.1, 0.35)):
+        berry_x = center_x + size * offset_x
+        berry_y = center_y + size * offset_y
+        draw.ellipse(
+            (
+                berry_x - berry_radius,
+                berry_y - berry_radius,
+                berry_x + berry_radius,
+                berry_y + berry_radius,
+            ),
+            fill=(215, 30, 45, 255),
+            outline=(255, 190, 160, 255),
+        )
+
+
+def draw_snowflake(draw, center_x, center_y, radius):
+    line_width = max(1, int(radius // 10))
+    branch_length = radius * 0.38
+    for angle in range(0, 360, 60):
+        radians = math.radians(angle)
+        direction_x = math.cos(radians)
+        direction_y = math.sin(radians)
+        end_x = center_x + direction_x * radius
+        end_y = center_y + direction_y * radius
+        draw.line(
+            (center_x, center_y, end_x, end_y),
+            fill=(235, 250, 255, 245),
+            width=line_width,
+        )
+        branch_x = center_x + direction_x * radius * 0.62
+        branch_y = center_y + direction_y * radius * 0.62
+        for branch_angle in (angle + 135, angle + 225):
+            branch_radians = math.radians(branch_angle)
+            draw.line(
+                (
+                    branch_x,
+                    branch_y,
+                    branch_x + math.cos(branch_radians) * branch_length,
+                    branch_y + math.sin(branch_radians) * branch_length,
+                ),
+                fill=(150, 220, 250, 245),
+                width=line_width,
+            )
+    center_radius = max(1, radius // 6)
+    draw.ellipse(
+        (
+            center_x - center_radius,
+            center_y - center_radius,
+            center_x + center_radius,
+            center_y + center_radius,
+        ),
+        fill=(170, 230, 255, 255),
+    )
+
+
 def compose_image(source, destination, width, height, verdict, caption, frame_style):
     try:
         from PIL import Image, ImageDraw, ImageOps
@@ -371,6 +463,36 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
             color = (220, 30, 45, 255) if (y // segment) % 2 == 0 else (255, 255, 255, 255)
             draw.rectangle((0, y, stripe - 1, min(y + stripe - 1, height - 1)), fill=color)
             draw.rectangle((width - stripe, y, width - 1, min(y + stripe - 1, height - 1)), fill=color)
+    elif frame_style == "holly":
+        short_side = min(width, height)
+        stripe = max(2, short_side // 30)
+        size = max(3, short_side // 36)
+        spacing = max(48, short_side // 3)
+        edge = stripe + size * 1.5
+        draw.rectangle((1, 1, width - 2, height - 2), outline=(18, 92, 42, 255), width=stripe)
+        draw.rectangle(
+            (stripe + 2, stripe + 2, width - stripe - 3, height - stripe - 3),
+            outline=(220, 190, 95, 220),
+            width=max(1, stripe // 4),
+        )
+        for center_x in range(spacing // 2, width, spacing):
+            draw_holly_cluster(draw, center_x, edge, size, -90)
+            draw_holly_cluster(draw, center_x, height - edge, size, 90)
+        for center_y in range(spacing, height - spacing // 2, spacing):
+            draw_holly_cluster(draw, edge, center_y, size, 0)
+            draw_holly_cluster(draw, width - edge, center_y, size, 180)
+    elif frame_style == "snowflakes":
+        short_side = min(width, height)
+        radius = max(3, short_side // 18)
+        spacing = max(48, short_side // 3)
+        edge = radius + 2
+        draw.rectangle((1, 1, width - 2, height - 2), outline=(125, 205, 240, 230), width=max(1, radius // 8))
+        for center_x in range(spacing // 2, width, spacing):
+            draw_snowflake(draw, center_x, edge, radius)
+            draw_snowflake(draw, center_x, height - edge, radius)
+        for center_y in range(spacing, height - spacing // 2, spacing):
+            draw_snowflake(draw, edge, center_y, radius)
+            draw_snowflake(draw, width - edge, center_y, radius)
 
     title = verdict.upper()
     title_size = max(4, min(48, height // 10, width // max(5, len(title))))
@@ -385,6 +507,10 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
     bottom_padding = 2 * margin
     if frame_style == "candy-cane":
         bottom_padding = max(bottom_padding, max(2, min(width, height) // 16) + margin)
+    elif frame_style == "holly":
+        bottom_padding = max(bottom_padding, stripe + margin + int(size * 3))
+    elif frame_style == "snowflakes":
+        bottom_padding = max(bottom_padding, radius * 2 + margin)
     title_caption_gap = 2 * margin
     text_height = title_height + title_caption_gap + caption_height
     title_y = max(margin, height - bottom_padding - text_height)

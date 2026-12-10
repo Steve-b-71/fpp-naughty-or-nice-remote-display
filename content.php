@@ -112,7 +112,7 @@ function non_validate_settings($input, &$errors)
     if ($settings['naughtyCaption'] === '' || $settings['niceCaption'] === '') {
         $errors[] = 'Enter a caption for both verdicts.';
     }
-    if (!in_array($settings['frameStyle'], array('classic', 'candy-cane', 'minimal', 'none'), true)) {
+    if (!in_array($settings['frameStyle'], array('classic', 'candy-cane', 'holly', 'snowflakes', 'minimal', 'none'), true)) {
         $errors[] = 'Choose a supported frame style.';
     }
     $gpioPins = array('0', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27');
@@ -731,6 +731,8 @@ function non_selected($actual, $expected)
                     <select class="form-control" id="frameStyle" name="frameStyle">
                         <option value="classic"<?php echo non_selected($pluginSettings['frameStyle'], 'classic'); ?>>Classic gold</option>
                         <option value="candy-cane"<?php echo non_selected($pluginSettings['frameStyle'], 'candy-cane'); ?>>Candy cane</option>
+                        <option value="holly"<?php echo non_selected($pluginSettings['frameStyle'], 'holly'); ?>>Holly &amp; berries</option>
+                        <option value="snowflakes"<?php echo non_selected($pluginSettings['frameStyle'], 'snowflakes'); ?>>Snowflakes</option>
                         <option value="minimal"<?php echo non_selected($pluginSettings['frameStyle'], 'minimal'); ?>>Minimal</option>
                         <option value="none"<?php echo non_selected($pluginSettings['frameStyle'], 'none'); ?>>No frame</option>
                     </select>

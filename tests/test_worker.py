@@ -130,6 +130,39 @@ class WorkerValidationTests(unittest.TestCase):
         self.assertEqual(worker.choose_verdict("naughty"), "Naughty")
         self.assertEqual(worker.choose_verdict("nice"), "Nice")
 
+    def test_christmas_frame_styles_are_valid_and_add_decoration(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "nice",
+            "duration": 10,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "holly",
+        }
+        self.assertEqual(worker.validate_settings(settings), 10)
+
+        try:
+            from PIL import Image, ImageChops
+        except ImportError:
+            self.skipTest("Pillow is not installed.")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.png"
+            baseline_path = Path(directory) / "baseline.png"
+            Image.new("RGB", (160, 90), (25, 30, 35)).save(source)
+            worker.compose_image(source, baseline_path, 160, 90, "Nice", "Santa says so!", "none")
+            with Image.open(baseline_path) as baseline:
+                for style in ("holly", "snowflakes"):
+                    settings["frameStyle"] = style
+                    self.assertEqual(worker.validate_settings(settings), 10)
+                    themed_path = Path(directory) / f"{style}.png"
+                    worker.compose_image(source, themed_path, 160, 90, "Nice", "Santa says so!", style)
+                    with Image.open(themed_path) as themed:
+                        difference = ImageChops.difference(baseline, themed)
+                        self.assertIsNotNone(difference.getbbox(), f"{style} did not add visible decoration")
+
     def test_photo_stops_live_view_before_camera_capture(self):
         settings = {
             "camera": "/dev/video0",
