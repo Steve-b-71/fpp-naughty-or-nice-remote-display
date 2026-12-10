@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Capture and display a one-shot Naughty or Nice image on an FPP overlay."""
+
+import argparse
+import json
+import logging
+import logging.handlers
+import os
+from pathlib import Path
+import random
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+
+PLUGIN_NAME = "fpp-naughty-or-nice"
+API_BASE = "http://localhost/api"
+MAX_DURATION_SECONDS = 60
+MAX_MODEL_PIXELS = 2_000_000
+CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
+RESOLUTIONS = {"320x240", "640x480", "1280x720"}
+VERDICT_MODES = {"random", "naughty", "nice"}
+FRAME_STYLES = {"classic", "candy-cane", "minimal", "none"}
+
+
+class PluginError(Exception):
+    """A user-actionable plugin operation failure."""
+
+
+def current_time():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def configure_logging(log_path):
+    handler = logging.handlers.WatchedFileHandler(log_path, encoding="utf-8")
+    logging.basicConfig(
+        handlers=[handler],
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+
+
+def validate_settings(settings):
+    if not isinstance(settings, dict):
+        raise PluginError("The saved capture settings could not be read.")
+    if not isinstance(settings.get("camera"), str) or not CAMERA_PATTERN.fullmatch(settings["camera"]):
+        raise PluginError("Choose a USB camera device such as /dev/video0.")
+    if settings.get("resolution") not in RESOLUTIONS:
+        raise PluginError("Choose a supported camera resolution.")
+    model = settings.get("model")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9 _.-]{1,64}", model) or ".." in model:
+        raise PluginError("Select a valid Frame Buffer overlay model.")
+    if settings.get("verdictMode") not in VERDICT_MODES:
+        raise PluginError("Choose Random, Always Naughty, or Always Nice.")
+    try:
+        duration = int(settings.get("duration"))
+    except (TypeError, ValueError):
+        raise PluginError("Display duration must be a whole number from 1 to 60 seconds.")
+    if not 1 <= duration <= MAX_DURATION_SECONDS:
+        raise PluginError("Display duration must be from 1 to 60 seconds.")
+    for key in ("naughtyCaption", "niceCaption"):
+        caption = settings.get(key)
+        if not isinstance(caption, str) or not caption.strip() or len(caption) > 100:
+            raise PluginError("Enter captions of 1 to 100 characters for both verdicts.")
+    if settings.get("frameStyle") not in FRAME_STYLES:
+        raise PluginError("Choose a supported frame style.")
+    return duration
+
+
+def choose_verdict(mode):
+    if mode == "random":
+        return random.choice(("Naughty", "Nice"))
+    if mode == "naughty":
+        return "Naughty"
+    if mode == "nice":
+        return "Nice"
+    raise PluginError("Choose Random, Always Naughty, or Always Nice.")
+
+
+def validate_framebuffer_model(model):
+    if not isinstance(model, dict) or model.get("Type") != "FB":
+        raise PluginError("The selected model is not an FPP Frame Buffer (FB) model.")
+    try:
+        width = int(model.get("width", 0))
+        height = int(model.get("height", 0))
+    except (TypeError, ValueError):
+        raise PluginError("FPP returned invalid Frame Buffer model dimensions.")
+    if width < 1 or height < 1 or width * height > MAX_MODEL_PIXELS:
+        raise PluginError("The Frame Buffer model must be between 1 and 2,000,000 pixels.")
+    try:
+        active = int(model.get("isActive", 0))
+    except (TypeError, ValueError):
+        raise PluginError("FPP returned an invalid Frame Buffer model state.")
+    if active != 0:
+        raise PluginError("The selected Frame Buffer model is already active. Use a dedicated disabled model.")
+    if model.get("effectRunning") or model.get("isLocked"):
+        raise PluginError("The selected Frame Buffer model already has an effect running.")
+    return width, height
+
+
+def get_model(model_name):
+    url = f"{API_BASE}/overlays/model/{quote(model_name, safe='')}"
+    request = Request(url, headers={"Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=4) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        if error.code == 404:
+            raise PluginError("FPP could not find the selected overlay model.")
+        raise PluginError(f"FPP Pixel Overlay API returned HTTP {error.code}.")
+    except (URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise PluginError(f"Could not read the selected FPP overlay model: {error}.")
+    return result
+
+
+def capture_camera(camera, resolution, destination):
+    if not Path(camera).exists():
+        raise PluginError(f"Camera device {camera} was not found.")
+    if not os.access(camera, os.R_OK | os.W_OK):
+        raise PluginError(f"FPP cannot access {camera}; check that the camera is connected and that the FPP user has camera-device access.")
+    executable = shutil.which("fswebcam")
+    if not executable:
+        raise PluginError("fswebcam is missing; reinstall the plugin dependencies from the FPP Plugin Manager.")
+
+    command = [
+        executable,
+        "--no-banner",
+        "--device",
+        camera,
+        "--resolution",
+        resolution,
+        "--frames",
+        "1",
+        "--skip",
+        "2",
+        str(destination),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=20, check=False)
+    except subprocess.TimeoutExpired:
+        raise PluginError("Camera capture timed out after 20 seconds.")
+    if result.returncode != 0 or not destination.is_file() or destination.stat().st_size == 0:
+        raise PluginError(f"Camera capture failed (fswebcam exit code {result.returncode}).")
+
+
+def load_font(font_path, size):
+    from PIL import ImageFont
+
+    try:
+        return ImageFont.truetype(font_path, size=size)
+    except OSError:
+        return ImageFont.load_default()
+
+
+def wrap_caption(draw, text, font, max_width):
+    words = text.split()
+    lines = []
+    current = ""
+    for word in words:
+        if draw.textbbox((0, 0), word, font=font)[2] > max_width:
+            if current:
+                lines.append(current)
+                current = ""
+            fragment = ""
+            for character in word:
+                candidate = fragment + character
+                if fragment and draw.textbbox((0, 0), candidate, font=font)[2] > max_width:
+                    lines.append(fragment)
+                    fragment = character
+                else:
+                    fragment = candidate
+            if fragment:
+                current = fragment
+            continue
+        candidate = f"{current} {word}".strip()
+        if current and draw.textbbox((0, 0), candidate, font=font)[2] > max_width:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+    return lines[:2]
+
+
+def compose_image(source, destination, width, height, verdict, caption, frame_style):
+    try:
+        from PIL import Image, ImageDraw, ImageOps
+    except ImportError:
+        raise PluginError("Python Pillow is missing; reinstall the plugin dependencies.")
+
+    try:
+        with Image.open(source) as camera_image:
+            image = ImageOps.fit(
+                camera_image.convert("RGB"),
+                (width, height),
+                method=Image.Resampling.LANCZOS,
+            ).convert("RGBA")
+    except (OSError, ValueError) as error:
+        raise PluginError(f"Could not read the captured camera image: {error}.")
+
+    draw = ImageDraw.Draw(image, "RGBA")
+    margin = max(2, min(width, height) // 24)
+    if frame_style == "classic":
+        draw.rectangle((1, 1, width - 2, height - 2), outline=(255, 215, 0, 255), width=max(1, margin // 2))
+        draw.rectangle((margin, margin, width - margin - 1, height - margin - 1), outline=(255, 255, 255, 220), width=1)
+    elif frame_style == "minimal":
+        draw.rectangle((1, 1, width - 2, height - 2), outline=(255, 255, 255, 230), width=1)
+    elif frame_style == "candy-cane":
+        stripe = max(2, min(width, height) // 16)
+        segment = max(4, min(width, height) // 7)
+        for x in range(0, width, segment):
+            color = (220, 30, 45, 255) if (x // segment) % 2 == 0 else (255, 255, 255, 255)
+            draw.rectangle((x, 0, min(x + stripe - 1, width - 1), stripe - 1), fill=color)
+            draw.rectangle((x, height - stripe, min(x + stripe - 1, width - 1), height - 1), fill=color)
+        for y in range(0, height, segment):
+            color = (220, 30, 45, 255) if (y // segment) % 2 == 0 else (255, 255, 255, 255)
+            draw.rectangle((0, y, stripe - 1, min(y + stripe - 1, height - 1)), fill=color)
+            draw.rectangle((width - stripe, y, width - 1, min(y + stripe - 1, height - 1)), fill=color)
+
+    title = verdict.upper()
+    title_size = max(6, min(72, height // 5, width // max(5, len(title))))
+    title_font = load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", title_size)
+    caption_size = max(6, min(28, height // 12))
+    caption_font = load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", caption_size)
+    title_box = draw.textbbox((0, 0), title, font=title_font)
+    title_width = title_box[2] - title_box[0]
+    title_height = title_box[3] - title_box[1]
+    caption_lines = wrap_caption(draw, caption, caption_font, max(1, width - 2 * margin))
+    caption_height = max(1, len(caption_lines)) * (caption_size + 2)
+    panel_height = min(height, title_height + caption_height + 4 * margin)
+    panel_top = max(0, height - panel_height)
+    draw.rectangle((0, panel_top, width, height), fill=(0, 0, 0, 178))
+
+    title_color = (235, 65, 65, 255) if verdict == "Naughty" else (70, 235, 125, 255)
+    title_x = max(0, (width - title_width) // 2)
+    title_y = panel_top + margin
+    draw.text((title_x, title_y), title, font=title_font, fill=title_color, stroke_width=1, stroke_fill=(0, 0, 0, 230))
+    y = min(height, title_y + title_height + margin // 2)
+    for line in caption_lines:
+        box = draw.textbbox((0, 0), line, font=caption_font)
+        line_width = box[2] - box[0]
+        draw.text((max(0, (width - line_width) // 2), y), line, font=caption_font, fill=(255, 255, 255, 255))
+        y += caption_size + 2
+
+    image.convert("RGB").save(destination, format="PNG", optimize=True)
+
+
+def build_effect_arguments(model_name, duration, image_path):
+    return [
+        model_name,
+        "Enabled",
+        "Image",
+        "Stretch",
+        "Center",
+        "0",
+        str(duration),
+        str(image_path),
+    ]
+
+
+def start_fpp_image_effect(model_name, duration, image_path):
+    url = f"{API_BASE}/command/{quote('Overlay Model Effect', safe='')}"
+    body = json.dumps(build_effect_arguments(model_name, duration, image_path)).encode("utf-8")
+    request = Request(
+        url,
+        data=body,
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=8) as response:
+            response_body = response.read().decode("utf-8", errors="replace")
+            if response.status < 200 or response.status >= 300:
+                raise PluginError(f"FPP could not start the Image effect: HTTP {response.status}.")
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")[:200]
+        raise PluginError(f"FPP could not start the Image effect (HTTP {error.code}): {detail}")
+    except URLError as error:
+        raise PluginError(f"Could not contact FPP to start the Image effect: {error}.")
+    if "error" in response_body.lower() or "could not start" in response_body.lower():
+        raise PluginError(f"FPP rejected the Image effect: {response_body[:200]}")
+
+
+def write_status(directory, state, message, verdict=None):
+    status = {"state": state, "message": message, "updatedAt": current_time()}
+    if verdict:
+        status["verdict"] = verdict
+    path = directory / "status.json"
+    temporary = path.with_name(path.name + ".tmp." + secrets.token_hex(4))
+    temporary.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(path)
+
+
+def run_job(job_path, log_path, data_directory):
+    os.umask(0o077)
+    job = Path(job_path).resolve()
+    directory = Path(data_directory).resolve()
+    if job.parent != directory or not re.fullmatch(r"job-[a-f0-9]{16}\.json", job.name):
+        raise PluginError("The temporary job file is outside the plugin data directory.")
+    if not directory.is_dir():
+        raise PluginError("The private plugin data directory is missing.")
+
+    configure_logging(log_path)
+    lock_path = directory / "worker.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        os.chmod(lock_path, 0o600)
+        if fcntl is None:
+            raise PluginError("The capture worker requires the Linux file-lock API.")
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            job.unlink(missing_ok=True)
+            return 1
+
+        photos = []
+        try:
+            write_status(directory, "starting", "Checking the camera and overlay model.")
+            settings = json.loads(job.read_text(encoding="utf-8"))
+            duration = validate_settings(settings)
+            model = get_model(settings["model"])
+            width, height = validate_framebuffer_model(model)
+            verdict = choose_verdict(settings["verdictMode"])
+            caption = settings["naughtyCaption"] if verdict == "Naughty" else settings["niceCaption"]
+            token = secrets.token_hex(8)
+            photo = directory / f"capture-{token}.jpg"
+            composite = directory / f"overlay-{token}.png"
+            photos.extend((photo, composite))
+
+            capture_camera(settings["camera"], settings["resolution"], photo)
+            compose_image(photo, composite, width, height, verdict, caption, settings["frameStyle"])
+
+            # Recheck just before the command so we do not take over a model
+            # that another FPP user enabled while the camera was capturing.
+            model = get_model(settings["model"])
+            validate_framebuffer_model(model)
+            start_fpp_image_effect(settings["model"], duration, composite)
+            write_status(directory, "displaying", "The timed FPP overlay is running.", verdict)
+            logging.info("Started %s image overlay on model %s for %s seconds.", verdict, settings["model"], duration)
+            time.sleep(duration + 0.5)
+            write_status(directory, "complete", "The overlay interval ended; FPP returned the model to its disabled state.", verdict)
+            return 0
+        except (PluginError, OSError, ValueError, json.JSONDecodeError, URLError, subprocess.SubprocessError) as error:
+            logging.error("Naughty or Nice operation failed: %s", error)
+            try:
+                write_status(directory, "failed", str(error))
+            except OSError:
+                logging.error("Could not save the operation failure status.")
+            return 1
+        finally:
+            for path in photos:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as error:
+                    logging.error("Could not remove a temporary image: %s", error)
+            try:
+                job.unlink(missing_ok=True)
+            except OSError as error:
+                logging.error("Could not remove the temporary job request: %s", error)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("job_file")
+    parser.add_argument("log_file")
+    parser.add_argument("data_directory")
+    arguments = parser.parse_args(argv)
+    try:
+        return run_job(arguments.job_file, arguments.log_file, arguments.data_directory)
+    except (PluginError, OSError) as error:
+        print(str(error), file=sys.stderr)
+        try:
+            directory = Path(arguments.data_directory)
+            if directory.is_dir():
+                write_status(directory, "failed", str(error))
+        except (OSError, ValueError) as status_error:
+            print(f"Could not save failure status: {status_error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

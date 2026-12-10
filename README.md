@@ -1,0 +1,41 @@
+# FPP Naughty or Nice
+
+A local-only FPP plugin that captures a USB camera photo on demand, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
+
+## Compatibility and installation
+
+The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, and `fonts-dejavu-core`) are declared in `pluginInfo.json` for FPP to install.
+
+This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, the public repository is available for manual installation by an FPP administrator, who must also install its declared Debian package dependencies.
+
+## FPP setup
+
+1. Connect a USB camera and confirm FPP can access its `/dev/videoN` device as the FPP service user. The plugin does not change device permissions or install a camera service.
+2. In FPP's **Pixel Overlay Models**, add and test a **Frame Buffer Model (FB)** sized for the intended display and configured for the correct HDMI/frame-buffer output. The plugin only uses an existing FB model; it does not rewrite FPP's model or display configuration.
+3. Keep that model **disabled** when not in use and dedicate it to this plugin. The plugin refuses active models so it does not take over another overlay.
+4. Open **Naughty or Nice** in the plugin's FPP menu, select the camera and FB model, configure the verdict, captions, frame and duration, then save and trigger a capture.
+
+The image is sent to FPP's documented `Overlay Model Effect` command as an `Image` effect with a bounded duration. FPP clears and disables the model when that interval ends, returning the display to the current show. Temporary files are held under `plugindata/fpp-naughty-or-nice/` with private permissions; use **Clear temporary files** to remove leftovers from an interrupted process.
+
+### Camera privacy
+
+Capture is initiated only by the **Take photo and display** button. Photos and composites remain on the player through the timed display interval, then are removed. The plugin sends no images or settings off-device. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws. Anyone who can access the FPP web interface can trigger a capture; FPP has no password by default.
+
+## Display/camera behavior and validation
+
+The implementation was checked against the FPP 10.5 source contracts:
+
+- [`POST /api/command/{command}` accepts a JSON array](https://github.com/FalconChristmas/fpp/blob/10.5/src/commands/Commands.cpp#L1014-L1025), and FPP's [Image effect](https://github.com/FalconChristmas/fpp/blob/10.5/src/overlays/PixelOverlayEffects.cpp#L1623-L1785) accepts an absolute image path and a duration; it clears the image and disables a model that the effect auto-enabled.
+- [Frame Buffer (FB) Pixel Overlay models](https://github.com/FalconChristmas/fpp/blob/10.5/www/help/pixeloverlaymodels.php) are intended for video/image output and are separate from channel-range models.
+
+No physical FPP player, USB camera or HDMI matrix was available for hardware validation. Confirm the selected camera, frame-buffer mapping and show restoration on the target player before public use. If capture fails, check that `fswebcam` is installed, the selected `/dev/videoN` exists, and the FPP service user can read/write the camera.
+
+## Development checks
+
+Run the focused Python tests with:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+`pluginInfo.json` is strict JSON. The official plugin format and review guidance are in the [FPP plugin template](https://github.com/FalconChristmas/fpp-plugin-Template), and the [FPP plugin development guide](https://github.com/FalconChristmas/fpp/blob/master/docs/Plugin_Development.md) describes plugin install and removal.

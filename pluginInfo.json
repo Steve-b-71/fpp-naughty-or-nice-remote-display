@@ -1,0 +1,63 @@
+{
+  "repoName": "fpp-naughty-or-nice",
+  "name": "Naughty or Nice",
+  "author": "Steve B-71",
+  "description": "Locally captures a USB-camera photo and displays a Naughty-or-Nice overlay using an FPP Frame Buffer model. Photos are deleted after display; camera operators are responsible for public-area notices and local laws.",
+  "homeURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice",
+  "srcURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice.git",
+  "bugURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice/issues",
+  "documentation": "https://github.com/Steve-b-71/fpp-naughty-or-nice/blob/main/README.md",
+  "allowUpdates": 1,
+  "releaseNotesStyle": "gitHistory",
+  "versions": [
+    {
+      "minFPPVersion": "10.5",
+      "maxFPPVersion": "0",
+      "branch": "main",
+      "sha": "",
+      "platforms": [
+        "Raspberry Pi",
+        "BeagleBone Black",
+        "BeagleBone 64",
+        "Armbian",
+        "Debian",
+        "Ubuntu"
+      ]
+    }
+  ],
+  "dependencies": {
+    "packages": [
+      "fswebcam",
+      "python3-pil",
+      "fonts-dejavu-core"
+    ]
+  },
+  "privacy": {
+    "summary": "Captures a visitor photo only when triggered, stores it briefly on this player to build the overlay, then deletes it. The operator is responsible for camera notices and local laws.",
+    "sends": [],
+    "collects": [
+      {
+        "what": "Temporary photos of people in view of the camera",
+        "about": "visitors",
+        "keptDays": 0,
+        "canDelete": true,
+        "where": "plugindata/fpp-naughty-or-nice/ (Clear temporary files button)"
+      }
+    ],
+    "sensors": [
+      {
+        "type": "camera",
+        "stored": true
+      }
+    ],
+    "remoteAccess": "none",
+    "systemChanges": [
+      {
+        "kind": "download",
+        "what": "Installs fswebcam, Pillow, and DejaVu fonts from Debian packages"
+      }
+    ],
+    "closedCode": false,
+    "other": "Anyone with access to the FPP web interface can trigger a camera capture; FPP has no password by default. Camera operators are responsible for notices, consent, and public-area camera laws."
+  }
+}
