@@ -2,7 +2,7 @@
 set -e
 
 # FPP resolves the declared apt dependencies from pluginInfo.json before this
-# script runs. This manages a separate plugin service without changing FPP.
+# script runs. These are separate plugin services; FPP itself is not changed.
 . "${FPPDIR}/scripts/common"
 
 PLUGIN_NAME="fpp-naughty-or-nice"
@@ -27,5 +27,23 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
+cat > "/etc/systemd/system/${PLUGIN_NAME}-live-view.service" <<EOF
+[Unit]
+Description=Naughty or Nice live camera view
+After=local-fs.target
+
+[Service]
+Type=simple
+User=fpp
+WorkingDirectory=${PLUGIN_DIR}/scripts
+ExecStart=/usr/bin/python3 ${PLUGIN_DIR}/scripts/live_view.py --data-directory ${DATA_DIR} --log ${LOG_DIR}/plugin-${PLUGIN_NAME}-live-view.log
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable --now "${PLUGIN_NAME}-gpio.service"
+systemctl enable --now "${PLUGIN_NAME}-live-view.service"

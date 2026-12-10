@@ -2,7 +2,7 @@
   "repoName": "fpp-naughty-or-nice",
   "name": "Naughty or Nice",
   "author": "Steve B-71",
-  "description": "Locally captures a USB-camera photo on demand or from an optional Raspberry Pi GPIO button and displays a Naughty-or-Nice overlay using an FPP Frame Buffer model. Photos are deleted after display; camera operators are responsible for public-area notices and local laws.",
+  "description": "Captures camera photos on demand or from an optional Raspberry Pi GPIO button, displays Naughty-or-Nice overlays, and provides an operator-controlled live preview.",
   "homeURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice",
   "srcURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice.git",
   "bugURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice/issues",
@@ -30,12 +30,20 @@
       "fswebcam",
       "python3-pil",
       "fonts-dejavu-core",
-      "python3-gpiozero"
+      "python3-gpiozero",
+      "python3-opencv"
     ]
   },
   "privacy": {
-    "summary": "Captures a visitor photo only when triggered, stores it briefly on this player to build the overlay, then deletes it. The operator is responsible for camera notices and local laws.",
-    "sends": [],
+    "summary": "Captures and briefly stores a visitor photo when triggered, then deletes it. An operator-started live camera view streams to the browser until stopped.",
+    "sends": [
+      {
+        "to": "the browser viewing the FPP plugin page",
+        "what": "live camera video",
+        "why": "operator preview while live view is enabled",
+        "alwaysOn": false
+      }
+    ],
     "collects": [
       {
         "what": "Temporary photos of people in view of the camera",
@@ -55,14 +63,14 @@
     "systemChanges": [
       {
         "kind": "download",
-        "what": "Installs fswebcam, Pillow, DejaVu fonts, and GPIO Zero from Debian packages"
+        "what": "Installs fswebcam, Pillow, DejaVu fonts, GPIO Zero, and OpenCV from Debian packages"
       },
       {
         "kind": "service",
-        "what": "Installs and enables a systemd service to monitor the optional Raspberry Pi GPIO button"
+        "what": "Installs and enables systemd services for the optional GPIO button and camera live view"
       }
     ],
     "closedCode": false,
-    "other": "Anyone with access to the FPP web interface can trigger a camera capture; FPP has no password by default. Camera operators are responsible for notices, consent, and public-area camera laws."
+    "other": "The live camera view continues until stopped and is available to anyone who can access the FPP plugin page; FPP has no password by default. Camera operators are responsible for notices, consent, and public-area camera laws."
   }
 }

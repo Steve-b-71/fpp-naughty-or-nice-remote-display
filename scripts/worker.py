@@ -27,6 +27,7 @@ except ImportError:
 
 PLUGIN_NAME = "fpp-naughty-or-nice"
 API_BASE = "http://localhost/api"
+LIVE_VIEW_CONTROL_URL = "http://127.0.0.1:8765"
 MAX_DURATION_SECONDS = 60
 MAX_MODEL_PIXELS = 2_000_000
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
@@ -142,6 +143,29 @@ def get_model(model_name):
     return result
 
 
+def stop_live_view():
+    request = Request(
+        f"{LIVE_VIEW_CONTROL_URL}/stop",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        raise PluginError(f"Could not stop the live camera view (HTTP {error.code}).")
+    except URLError as error:
+        if isinstance(error.reason, ConnectionRefusedError):
+            return
+        raise PluginError(f"Could not contact the live-view service: {error}.")
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise PluginError(f"The live-view service returned an invalid response: {error}.")
+    if not isinstance(result, dict) or not result.get("ok"):
+        message = result.get("message", "The live-view service rejected the stop request.") if isinstance(result, dict) else "The live-view service returned an invalid response."
+        raise PluginError(message)
+
+
 def capture_camera(camera, resolution, destination):
     if not Path(camera).exists():
         raise PluginError(f"Camera device {camera} was not found.")
@@ -151,23 +175,35 @@ def capture_camera(camera, resolution, destination):
     if not executable:
         raise PluginError("fswebcam is missing; reinstall the plugin dependencies from the FPP Plugin Manager.")
 
-    command = [
-        executable,
-        "--no-banner",
-        "--device",
-        camera,
-        "--resolution",
-        resolution,
-        "--frames",
-        "1",
-        "--skip",
-        "2",
-        str(destination),
-    ]
-    try:
-        result = subprocess.run(command, capture_output=True, timeout=20, check=False)
-    except subprocess.TimeoutExpired:
-        raise PluginError("Camera capture timed out after 20 seconds.")
+    if fcntl is None:
+        raise PluginError("Camera access requires the Linux file-lock API.")
+    lock_path = destination.parent / "camera.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        os.chmod(lock_path, 0o600)
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PluginError("The camera is still in use by live view. Stop the stream and try again.")
+
+        command = [
+            executable,
+            "--no-banner",
+            "--device",
+            camera,
+            "--resolution",
+            resolution,
+            "--frames",
+            "1",
+            "--skip",
+            "2",
+            str(destination),
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=20, check=False)
+        except subprocess.TimeoutExpired:
+            raise PluginError("Camera capture timed out after 20 seconds.")
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
     if result.returncode != 0 or not destination.is_file() or destination.stat().st_size == 0:
         raise PluginError(f"Camera capture failed (fswebcam exit code {result.returncode}).")
 
@@ -357,6 +393,7 @@ def run_job(job_path, log_path, data_directory):
             write_status(directory, "starting", "Checking the camera and overlay model.")
             settings = json.loads(job.read_text(encoding="utf-8"))
             duration = validate_settings(settings)
+            stop_live_view()
             model = get_model(settings["model"])
             width, height = validate_framebuffer_model(model)
             verdict = choose_verdict(settings["verdictMode"])

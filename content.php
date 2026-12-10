@@ -1,6 +1,7 @@
 <?php
 
 const NON_PLUGIN_NAME = 'fpp-naughty-or-nice';
+const NON_LIVE_VIEW_URL = 'http://127.0.0.1:8765';
 const NON_DEFAULTS = array(
     'camera' => '/dev/video0',
     'resolution' => '640x480',
@@ -183,6 +184,52 @@ function non_write_gpio_settings($settings, &$error)
     return true;
 }
 
+function non_live_view_status(&$error)
+{
+    $context = stream_context_create(array(
+        'http' => array('timeout' => 2, 'ignore_errors' => true)
+    ));
+    $response = @file_get_contents(NON_LIVE_VIEW_URL . '/status', false, $context);
+    $status = $response === false ? null : json_decode($response, true);
+    if (!is_array($status) || !array_key_exists('active', $status)) {
+        $error = 'The live-view service is unavailable. Reinstall the plugin to add it.';
+        return array('active' => false);
+    }
+    if (!empty($status['error'])) {
+        $error = $status['error'];
+    }
+    return $status;
+}
+
+function non_live_view_control($action, $settings, &$error)
+{
+    $payload = $action === 'start'
+        ? json_encode(array('camera' => $settings['camera'], 'resolution' => $settings['resolution']))
+        : '{}';
+    if ($payload === false) {
+        $error = 'Could not prepare the live-view request.';
+        return false;
+    }
+    $context = stream_context_create(array(
+        'http' => array(
+            'method' => 'POST',
+            'header' => "Content-Type: application/json\r\n",
+            'content' => $payload,
+            'timeout' => 12,
+            'ignore_errors' => true
+        )
+    ));
+    $response = @file_get_contents(NON_LIVE_VIEW_URL . '/' . rawurlencode($action), false, $context);
+    $result = $response === false ? null : json_decode($response, true);
+    if (!is_array($result) || empty($result['ok'])) {
+        $error = is_array($result) && isset($result['message'])
+            ? $result['message']
+            : 'Could not contact the live-view service.';
+        return false;
+    }
+    return true;
+}
+
 function non_worker_busy($directory)
 {
     $lock = @fopen($directory . '/worker.lock', 'c');
@@ -309,6 +356,8 @@ $models = non_get_models($modelError);
 $noticeMessages = array(
     'saved' => 'Settings saved.',
     'triggered' => 'Capture requested. The overlay will return to the show after its configured duration.',
+    'live-started' => 'Live view started. It will keep running until you stop it.',
+    'live-stopped' => 'Live view stopped.',
     'no-temporary-files' => 'There are no temporary files to clear.',
     'cleared' => 'Temporary camera and overlay files were cleared.'
 );
@@ -330,7 +379,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $redirectNotice = 'cleared';
         }
-    } elseif ($action === 'save' || $action === 'trigger') {
+    } elseif ($action === 'live_stop') {
+        $liveViewError = '';
+        if (non_live_view_control('stop', array(), $liveViewError)) {
+            $redirectNotice = 'live-stopped';
+        } else {
+            $errors[] = $liveViewError;
+        }
+    } elseif ($action === 'save' || $action === 'trigger' || $action === 'live_start') {
         $submitted = non_validate_settings($_POST, $errors);
         if (!$errors) {
             $encoded = json_encode($submitted, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -342,12 +398,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pluginSettings = $submitted;
                 if ($action === 'save') {
                     $redirectNotice = 'saved';
-                } else {
+                } elseif ($action === 'trigger') {
                     $triggerError = '';
                     if (non_trigger_worker($pluginSettings, $triggerError)) {
                         $redirectNotice = 'triggered';
                     } else {
                         $errors[] = $triggerError;
+                    }
+                } else {
+                    $liveViewError = '';
+                    if (non_live_view_control('start', $pluginSettings, $liveViewError)) {
+                        $redirectNotice = 'live-started';
+                    } else {
+                        $errors[] = $liveViewError;
                     }
                 }
             }
@@ -375,6 +438,8 @@ if (is_file($statusPath)) {
     }
 }
 $workerBusy = is_dir($directory) && non_worker_busy($directory);
+$liveViewError = '';
+$liveViewStatus = non_live_view_status($liveViewError);
 
 function non_selected($actual, $expected)
 {
@@ -394,6 +459,9 @@ function non_selected($actual, $expected)
     <?php endforeach; ?>
     <?php if ($modelError !== ''): ?>
         <div class="alert alert-warning" role="status"><?php echo non_h($modelError); ?> Check that fppd is running.</div>
+    <?php endif; ?>
+    <?php if ($liveViewError !== ''): ?>
+        <div class="alert alert-warning" role="status"><?php echo non_h($liveViewError); ?></div>
     <?php endif; ?>
     <?php if (count($models) === 0): ?>
         <div class="alert alert-warning" role="status">
@@ -430,7 +498,7 @@ function non_selected($actual, $expected)
                             </option>
                         <?php endforeach; ?>
                     </select>
-                    <p class="help-block">A device such as /dev/video0. Device permissions are not changed by this plugin.</p>
+                    <p class="help-block">A device such as /dev/video0. Device permissions are not changed by this plugin. Camera and resolution changes apply the next time live view starts.</p>
                 </div>
             </div>
             <div class="form-group">
@@ -516,9 +584,20 @@ function non_selected($actual, $expected)
             <div class="col-sm-offset-3 col-sm-9">
                 <button class="btn btn-default" type="submit" name="action" value="save">Save settings</button>
                 <button class="btn btn-primary" type="submit" name="action" value="trigger"<?php echo $workerBusy ? ' disabled' : ''; ?>>Take photo and display</button>
+                <button class="btn btn-info" type="submit" name="action" value="<?php echo !empty($liveViewStatus['active']) ? 'live_stop' : 'live_start'; ?>"<?php echo ($workerBusy || ($liveViewError !== '' && empty($liveViewStatus['active']))) ? ' disabled' : ''; ?>>
+                    <?php echo !empty($liveViewStatus['active']) ? 'Stop live view' : 'Start live view'; ?>
+                </button>
             </div>
         </div>
     </form>
+
+    <?php if (!empty($liveViewStatus['active']) && !$workerBusy && $liveViewError === ''): ?>
+        <div class="well">
+            <h3>Live camera view</h3>
+            <img class="img-responsive" src="/plugin.php?plugin=<?php echo non_h(NON_PLUGIN_NAME); ?>&amp;page=live_view_stream.php&amp;nopage=1" alt="Live camera preview">
+            <p class="help-block">The camera stream continues until you press Stop live view. Anyone who can access this FPP plugin page can view the stream while it is active.</p>
+        </div>
+    <?php endif; ?>
 
     <hr>
     <h3>Status</h3>
@@ -540,7 +619,7 @@ function non_selected($actual, $expected)
     </form>
 
     <div class="alert alert-info" role="note">
-        The plugin captures only when you press the on-screen button or an enabled GPIO button. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
+        The plugin captures only when you press the on-screen button or an enabled GPIO button. Starting live view streams the camera until you press Stop live view; a photo request stops the stream first. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
 

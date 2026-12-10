@@ -1,12 +1,12 @@
 # FPP Naughty or Nice
 
-A local-only FPP plugin that captures a USB camera photo on demand or from an optional Raspberry Pi GPIO button, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
+A local-only FPP plugin that captures a USB camera photo on demand or from an optional Raspberry Pi GPIO button, provides an operator-started live camera view, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
 
 ## Compatibility and installation
 
-The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, and `python3-gpiozero`) are declared in `pluginInfo.json` for FPP to install.
+The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, `python3-gpiozero`, and `python3-opencv`) are declared in `pluginInfo.json` for FPP to install.
 
-This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, install it from its Git URL in the Plugin Manager. On FPP 10.5, the UI level had to be set to **Developer** to expose the Git URL installation option. Installing through the FPP Plugin Manager handles the dependencies declared in `pluginInfo.json`; if you clone the repository manually instead, install its Debian packages (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, and `python3-gpiozero`) yourself.
+This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, install it from its Git URL in the Plugin Manager. On FPP 10.5, the UI level had to be set to **Developer** to expose the Git URL installation option. Installing through the FPP Plugin Manager handles the dependencies declared in `pluginInfo.json`; if you clone the repository manually instead, install its Debian packages (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, `python3-gpiozero`, and `python3-opencv`) yourself.
 
 ## FPP setup
 
@@ -17,11 +17,13 @@ This repository is public, so an FPP player can clone it without a private GitHu
 
 The optional GPIO trigger uses Raspberry Pi **BCM GPIO numbering**, an internal pull-up, and triggers when the selected pin is connected to ground. Wire a momentary button between the selected GPIO pin and a ground pin; never connect a GPIO pin to 5V. Avoid pins already used by other hardware. The plugin installs a systemd monitor service; it watches the saved pin selection and is inactive when **Disabled** is selected. Manual capture remains available regardless of GPIO configuration.
 
+Use **Start live view** to display a continuous camera preview in the plugin page. The preview keeps running if you leave the page; return and press **Stop live view** to turn it off. A manual or GPIO photo request stops the preview before accessing the camera. Live-view frames are streamed through FPP's plugin page and are not saved. The local stream service listens only on the FPP player and is proxied through the plugin page.
+
 The image is sent to FPP's documented `Overlay Model Effect` command as an `Image` effect with a bounded duration. FPP clears and disables the model when that interval ends, returning the display to the current show. Temporary files are held under `plugindata/fpp-naughty-or-nice/` with private permissions; use **Clear temporary files** to remove leftovers from an interrupted process.
 
 ### Camera privacy
 
-Capture is initiated only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. The plugin sends no images or settings off-device. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws. Anyone who can access the FPP web interface can trigger a capture; FPP has no password by default.
+Photos are captured only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. Live-view frames are streamed to the browser viewing the FPP page only while live view is enabled; anyone who can access that page can view the stream, and FPP has no password by default. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws.
 
 ## Display/camera behavior and validation
 
