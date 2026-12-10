@@ -2,7 +2,7 @@
   "repoName": "fpp-naughty-or-nice",
   "name": "Naughty or Nice",
   "author": "Steve B-71",
-  "description": "Captures camera photos on demand or from an optional Raspberry Pi GPIO button, displays Naughty-or-Nice overlays, and provides an operator-controlled live preview.",
+  "description": "Captures camera photos on demand or from an optional Raspberry Pi GPIO button, displays Naughty-or-Nice overlays, and provides an operator-controlled HDMI live view.",
   "homeURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice",
   "srcURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice.git",
   "bugURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice/issues",
@@ -35,12 +35,12 @@
     ]
   },
   "privacy": {
-    "summary": "Captures and briefly stores a visitor photo when triggered, then deletes it. An operator-started live camera view streams to the browser until stopped.",
+    "summary": "Captures and briefly stores a visitor photo when triggered, then deletes it. An operator-started live camera view temporarily displays on the configured FPP HDMI output.",
     "sends": [
       {
-        "to": "the browser viewing the FPP plugin page",
-        "what": "live camera video",
-        "why": "operator preview while live view is enabled",
+        "to": "the FPP HDMI/frame-buffer output",
+        "what": "live camera frames",
+        "why": "operator live view while enabled",
         "alwaysOn": false
       }
     ],
@@ -71,6 +71,6 @@
       }
     ],
     "closedCode": false,
-    "other": "The live camera view continues until stopped and is available to anyone who can access the FPP plugin page; FPP has no password by default. Camera operators are responsible for notices, consent, and public-area camera laws."
+    "other": "The live camera view continues on the configured HDMI output until stopped. Camera operators are responsible for notices, consent, and public-area camera laws."
   }
 }

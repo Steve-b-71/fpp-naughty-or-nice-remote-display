@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve a local MJPEG preview for the plugin's USB camera."""
+"""Send a live USB camera feed to an FPP HDMI Frame Buffer model."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,8 +9,12 @@ import logging.handlers
 import os
 from pathlib import Path
 import re
+import signal
 import threading
 import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 try:
     import fcntl
@@ -19,7 +23,9 @@ except ImportError:
 
 
 PORT = 8765
+FPP_API_BASE = "http://localhost/api/overlays/model"
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
+MODEL_PATTERN = re.compile(r"^[A-Za-z0-9 _.-]{1,64}$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
 
 
@@ -38,8 +44,70 @@ def validate_stream_settings(settings):
         raise ValueError("Choose a USB camera device such as /dev/video0.")
     if not isinstance(resolution, str) or resolution not in RESOLUTIONS:
         raise ValueError("Choose a supported camera resolution.")
+    model = settings.get("model")
+    if not isinstance(model, str) or not MODEL_PATTERN.fullmatch(model) or ".." in model:
+        raise ValueError("Choose a valid Frame Buffer model for the HDMI output.")
     width, height = (int(value) for value in resolution.split("x"))
-    return camera, width, height
+    return camera, width, height, model
+
+
+def fpp_model_request(model, endpoint, method="GET", body=None, content_type="application/json"):
+    suffix = f"/{endpoint}" if endpoint else ""
+    url = f"{FPP_API_BASE}/{quote(model, safe='')}{suffix}"
+    request = Request(
+        url,
+        data=body,
+        headers={"Accept": "application/json", "Content-Type": content_type},
+        method=method,
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        try:
+            detail = error.read().decode("utf-8")
+            message = json.loads(detail).get("Message", detail)
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            message = f"HTTP {error.code}"
+        raise LiveViewError(f"FPP could not update the HDMI overlay model: {message}.", 502) from error
+    except (URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise LiveViewError(f"Could not contact FPP's Pixel Overlay API: {error}.", 502) from error
+    if not isinstance(result, dict):
+        raise LiveViewError("FPP returned an invalid Pixel Overlay response.", 502)
+    if result.get("Status") not in (None, "OK"):
+        message = result.get("Message") or "FPP rejected the HDMI overlay update."
+        raise LiveViewError(str(message), 502)
+    return result
+
+
+def validate_framebuffer_model(model):
+    if not isinstance(model, dict) or model.get("Type") != "FB":
+        raise LiveViewError("The selected model is not a Frame Buffer model.", 400)
+    try:
+        active = int(model.get("isActive", 0))
+    except (TypeError, ValueError) as error:
+        raise LiveViewError("FPP returned an invalid HDMI model state.", 502) from error
+    if active != 0 or model.get("effectRunning") or model.get("isLocked"):
+        raise LiveViewError("Choose a dedicated disabled Frame Buffer model for live view.", 409)
+
+
+def write_frame_to_model(model, frame):
+    fpp_model_request(
+        model,
+        "data?autoEnable=true&stopEffect=true&scale=stretch",
+        method="PUT",
+        body=frame,
+        content_type="image/jpeg",
+    )
+
+
+def disable_model(model):
+    fpp_model_request(
+        model,
+        "state",
+        method="PUT",
+        body=json.dumps({"State": 0}).encode("utf-8"),
+    )
 
 
 def configure_logging(log_path):
@@ -73,20 +141,23 @@ def release_lock(lock_file):
         lock_file.close()
 
 
+def handle_shutdown_signal(_signum, _frame):
+    raise KeyboardInterrupt
+
+
 class LiveView:
     def __init__(self, data_directory):
         self.data_directory = Path(data_directory)
         self._lock = threading.RLock()
-        self._frame_lock = threading.Lock()
         self._capture = None
         self._capture_thread = None
         self._camera_lock = None
         self._stop_event = None
         self._first_frame = None
-        self._latest_frame = None
         self._capture_error = ""
         self._camera = ""
         self._resolution = ""
+        self._model = ""
 
     def status(self):
         with self._lock:
@@ -94,15 +165,12 @@ class LiveView:
                 "active": self._capture is not None,
                 "camera": self._camera,
                 "resolution": self._resolution,
+                "model": self._model,
                 "error": self._capture_error,
             }
 
-    def latest_frame(self):
-        with self._frame_lock:
-            return self._latest_frame
-
     def start(self, settings):
-        camera, width, height = validate_stream_settings(settings)
+        camera, width, height, model = validate_stream_settings(settings)
         resolution = settings["resolution"]
         worker_lock = acquire_lock(self.data_directory / "worker.lock")
         if worker_lock is None:
@@ -111,9 +179,12 @@ class LiveView:
         try:
             with self._lock:
                 if self._capture is not None:
-                    if self._camera == camera and self._resolution == resolution:
+                    if self._camera == camera and self._resolution == resolution and self._model == model:
                         return self.status()
                     self._stop_locked()
+
+                overlay_model = fpp_model_request(model, "", method="GET")
+                validate_framebuffer_model(overlay_model)
 
                 camera_lock = acquire_lock(self.data_directory / "camera.lock")
                 if camera_lock is None:
@@ -150,11 +221,10 @@ class LiveView:
                     self._capture_error = ""
                     self._camera = camera
                     self._resolution = resolution
-                    with self._frame_lock:
-                        self._latest_frame = None
+                    self._model = model
                     self._capture_thread = threading.Thread(
                         target=self._capture_frames,
-                        args=(cv2, capture, stop_event, first_frame),
+                        args=(cv2, capture, stop_event, first_frame, model),
                         name="live-view-capture",
                         daemon=True,
                     )
@@ -168,6 +238,7 @@ class LiveView:
                         self._first_frame = None
                         self._camera = ""
                         self._resolution = ""
+                        self._model = ""
                         self._capture_error = ""
                         capture.release()
                         release_lock(camera_lock)
@@ -182,13 +253,15 @@ class LiveView:
                     if not first_frame.wait(timeout=8):
                         self._stop_locked()
                         raise LiveViewError("The camera did not produce a video frame.", 504)
-                    with self._frame_lock:
-                        has_frame = self._latest_frame is not None
-                    if not has_frame:
+                    if self._capture_error:
+                        message = self._capture_error
+                        self._stop_locked()
+                        raise LiveViewError(message, 502)
+                    if self._capture is None:
                         message = self._capture_error or "The camera did not produce a video frame."
                         self._stop_locked()
                         raise LiveViewError(message, 504)
-                    logging.info("Started live view from %s at %s.", camera, resolution)
+                    logging.info("Started live view from %s at %s on model %s.", camera, resolution, model)
                     return self.status()
                 finally:
                     if capture is not None:
@@ -197,7 +270,7 @@ class LiveView:
         finally:
             release_lock(worker_lock)
 
-    def _capture_frames(self, cv2, capture, stop_event, first_frame):
+    def _capture_frames(self, cv2, capture, stop_event, first_frame, model):
         failed_reads = 0
         try:
             while not stop_event.is_set():
@@ -218,8 +291,7 @@ class LiveView:
                     [int(cv2.IMWRITE_JPEG_QUALITY), 80],
                 )
                 if encoded:
-                    with self._frame_lock:
-                        self._latest_frame = jpeg.tobytes()
+                    write_frame_to_model(model, jpeg.tobytes())
                     first_frame.set()
                 delay = (1 / 15) - (time.monotonic() - frame_start)
                 if delay > 0:
@@ -249,6 +321,14 @@ class LiveView:
             raise LiveViewError("The camera stream did not stop; restart the live-view service.", 500)
 
         camera_lock = self._camera_lock
+        model = self._model
+        if model:
+            try:
+                disable_model(model)
+            except LiveViewError as error:
+                self._capture_error = str(error)
+                raise
+
         self._capture = None
         self._capture_thread = None
         self._camera_lock = None
@@ -256,8 +336,8 @@ class LiveView:
         self._first_frame = None
         self._camera = ""
         self._resolution = ""
-        with self._frame_lock:
-            self._latest_frame = None
+        self._model = ""
+        self._capture_error = ""
         release_lock(camera_lock)
         logging.info("Stopped live view.")
         return self.status()
@@ -278,38 +358,6 @@ class LiveViewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/status":
             self._send_json(200, self.server.live_view.status())
-            return
-        if self.path == "/stream":
-            status = self.server.live_view.status()
-            if not status["active"] or status["error"]:
-                message = status["error"] or "Live view is not running."
-                self._send_json(503, {"error": message})
-                return
-
-            self.send_response(200)
-            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            self.send_header("Connection", "close")
-            self.end_headers()
-            try:
-                while True:
-                    status = self.server.live_view.status()
-                    if not status["active"] or status["error"]:
-                        break
-                    frame = self.server.live_view.latest_frame()
-                    if frame is None:
-                        time.sleep(0.05)
-                        continue
-                    self.wfile.write(
-                        b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n"
-                        b"Content-Length: " + str(len(frame)).encode("ascii") +
-                        b"\r\n\r\n" + frame + b"\r\n"
-                    )
-                    self.wfile.flush()
-                    time.sleep(1 / 15)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                pass
             return
         self._send_json(404, {"error": "Not found."})
 
@@ -365,14 +413,17 @@ def main(argv=None):
     data_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_directory, 0o700)
     server = LiveViewServer(("127.0.0.1", arguments.port), LiveView(data_directory), LiveViewHandler)
+    signal.signal(signal.SIGTERM, handle_shutdown_signal)
     logging.info("Live-view control service listening on localhost:%s.", arguments.port)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        server.live_view.stop()
-        server.server_close()
+        try:
+            server.live_view.stop()
+        finally:
+            server.server_close()
     return 0
 
 

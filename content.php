@@ -204,7 +204,11 @@ function non_live_view_status(&$error)
 function non_live_view_control($action, $settings, &$error)
 {
     $payload = $action === 'start'
-        ? json_encode(array('camera' => $settings['camera'], 'resolution' => $settings['resolution']))
+        ? json_encode(array(
+            'camera' => $settings['camera'],
+            'resolution' => $settings['resolution'],
+            'model' => $settings['model']
+        ))
         : '{}';
     if ($payload === false) {
         $error = 'Could not prepare the live-view request.';
@@ -449,7 +453,7 @@ function non_selected($actual, $expected)
 
 <div class="container-fluid">
     <h2>Naughty or Nice</h2>
-    <p>Take a photo on demand, compose a local overlay, and show it on a dedicated FPP Frame Buffer model. The running playlist is not stopped or restarted.</p>
+    <p>Take a photo on demand or show the camera live on the HDMI output using a dedicated FPP Frame Buffer model. The running playlist is not stopped or restarted.</p>
 
     <?php if ($notice !== ''): ?>
         <div class="alert alert-success" role="status"><?php echo non_h($notice); ?></div>
@@ -471,7 +475,7 @@ function non_selected($actual, $expected)
 
     <form method="post" class="form-horizontal">
         <fieldset>
-            <legend>Camera and output</legend>
+            <legend>Camera and HDMI output</legend>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="gpioPin">GPIO photo trigger</label>
                 <div class="col-sm-9">
@@ -528,7 +532,7 @@ function non_selected($actual, $expected)
                             </option>
                         <?php endforeach; ?>
                     </select>
-                    <p class="help-block">Choose a dedicated, disabled FB model mapped to the intended HDMI/frame-buffer output.</p>
+                    <p class="help-block">Choose a dedicated, disabled FB model mapped to the HDMI output. Live view temporarily takes over this model; stopping it returns to the normal FPP output.</p>
                 </div>
             </div>
         </fieldset>
@@ -585,7 +589,7 @@ function non_selected($actual, $expected)
                 <button class="btn btn-default" type="submit" name="action" value="save">Save settings</button>
                 <button class="btn btn-primary" type="submit" name="action" value="trigger"<?php echo $workerBusy ? ' disabled' : ''; ?>>Take photo and display</button>
                 <button class="btn btn-info" type="submit" name="action" value="<?php echo !empty($liveViewStatus['active']) ? 'live_stop' : 'live_start'; ?>"<?php echo ($workerBusy || ($liveViewError !== '' && empty($liveViewStatus['active']))) ? ' disabled' : ''; ?>>
-                    <?php echo !empty($liveViewStatus['active']) ? 'Stop live view' : 'Start live view'; ?>
+                    <?php echo !empty($liveViewStatus['active']) ? 'Stop HDMI live view' : 'Start HDMI live view'; ?>
                 </button>
             </div>
         </div>
@@ -593,9 +597,7 @@ function non_selected($actual, $expected)
 
     <?php if (!empty($liveViewStatus['active']) && !$workerBusy && $liveViewError === ''): ?>
         <div class="well">
-            <h3>Live camera view</h3>
-            <img class="img-responsive" src="/plugin.php?plugin=<?php echo non_h(NON_PLUGIN_NAME); ?>&amp;page=live_view_stream.php&amp;nopage=1" alt="Live camera preview">
-            <p class="help-block">The camera stream continues until you press Stop live view. Anyone who can access this FPP plugin page can view the stream while it is active.</p>
+            <p><strong>Live camera view is being sent to the configured FPP HDMI output.</strong> It continues until stopped. A photo request stops live view first.</p>
         </div>
     <?php endif; ?>
 
@@ -619,7 +621,7 @@ function non_selected($actual, $expected)
     </form>
 
     <div class="alert alert-info" role="note">
-        The plugin captures only when you press the on-screen button or an enabled GPIO button. Starting live view streams the camera until you press Stop live view; a photo request stops the stream first. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
+        The plugin captures only when you press the on-screen button or an enabled GPIO button. HDMI live view runs until stopped; a photo request stops it first. Live frames are sent to the selected Frame Buffer model and are not saved. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
 

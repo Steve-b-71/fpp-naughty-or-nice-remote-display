@@ -1,6 +1,6 @@
 # FPP Naughty or Nice
 
-A local-only FPP plugin that captures a USB camera photo on demand or from an optional Raspberry Pi GPIO button, provides an operator-started live camera view, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
+A local-only FPP plugin that captures a USB camera photo on demand or from an optional Raspberry Pi GPIO button, provides an operator-started live camera view on the FPP HDMI output, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
 
 ## Compatibility and installation
 
@@ -17,19 +17,20 @@ This repository is public, so an FPP player can clone it without a private GitHu
 
 The optional GPIO trigger uses Raspberry Pi **BCM GPIO numbering**, an internal pull-up, and triggers when the selected pin is connected to ground. Wire a momentary button between the selected GPIO pin and a ground pin; never connect a GPIO pin to 5V. Avoid pins already used by other hardware. The plugin installs a systemd monitor service; it watches the saved pin selection and is inactive when **Disabled** is selected. Manual capture remains available regardless of GPIO configuration.
 
-Use **Start live view** to display a continuous camera preview in the plugin page. The preview keeps running if you leave the page; return and press **Stop live view** to turn it off. A manual or GPIO photo request stops the preview before accessing the camera. Live-view frames are streamed through FPP's plugin page and are not saved. The local stream service listens only on the FPP player and is proxied through the plugin page.
+Use **Start HDMI live view** to show the camera continuously on the HDMI/frame-buffer output mapped to the selected FB model. It takes over that dedicated model until you press **Stop HDMI live view**; FPP disables the model afterward so the normal output resumes. A manual or GPIO photo request stops live view before accessing the camera. Frames are sent directly to FPP's Pixel Overlay API and are not saved.
 
 The image is sent to FPP's documented `Overlay Model Effect` command as an `Image` effect with a bounded duration. FPP clears and disables the model when that interval ends, returning the display to the current show. Temporary files are held under `plugindata/fpp-naughty-or-nice/` with private permissions; use **Clear temporary files** to remove leftovers from an interrupted process.
 
 ### Camera privacy
 
-Photos are captured only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. Live-view frames are streamed to the browser viewing the FPP page only while live view is enabled; anyone who can access that page can view the stream, and FPP has no password by default. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws.
+Photos are captured only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. Live-view frames are sent to the connected HDMI display only while live view is enabled and are not saved. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws.
 
 ## Display/camera behavior and validation
 
 The implementation was checked against the FPP 10.5 source contracts:
 
 - [`POST /api/command/{command}` accepts a JSON array](https://github.com/FalconChristmas/fpp/blob/10.5/src/commands/Commands.cpp#L1014-L1025), and FPP's [Image effect](https://github.com/FalconChristmas/fpp/blob/10.5/src/overlays/PixelOverlayEffects.cpp#L1623-L1785) accepts an absolute image path and a duration; it clears the image and disables a model that the effect auto-enabled.
+- The [Pixel Overlay bulk-data API](https://github.com/FalconChristmas/fpp/blob/10.5/docs/PixelOverlayBulkData.md) accepts encoded image frames with `PUT /api/overlays/model/{model}/data`. Live view sends frames to the selected FB model and disables it when stopped.
 - [Frame Buffer (FB) Pixel Overlay models](https://github.com/FalconChristmas/fpp/blob/10.5/www/help/pixeloverlaymodels.php) are intended for video/image output and are separate from channel-range models.
 
 Initial user testing on FPP 10.5 confirmed that the plugin installs, captures a photo from a USB camera, and displays the composed image. Hardware configurations vary, so verify the selected camera, frame-buffer mapping and return to the running show on the target player before public use. If capture fails, check that `fswebcam` is installed, the selected `/dev/videoN` exists, and the FPP service user can read/write the camera.
