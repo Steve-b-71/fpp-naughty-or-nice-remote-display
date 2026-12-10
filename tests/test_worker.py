@@ -91,7 +91,7 @@ class WorkerValidationTests(unittest.TestCase):
             "frameStyle": "classic",
             "remoteEnabled": True,
             "remoteUrl": "http://192.168.1.20",
-            "remoteSecret": "a" * 32,
+            "sharedSecret": "a" * 32,
         }
         self.assertEqual(worker.validate_settings(settings), 10)
         settings["remoteUrl"] = "https://192.168.1.20"
@@ -244,7 +244,7 @@ class WorkerValidationTests(unittest.TestCase):
             "frameStyle": "classic",
             "remoteEnabled": True,
             "remoteUrl": "http://192.168.1.20:8766",
-            "remoteSecret": "a" * 32,
+            "sharedSecret": "a" * 32,
         }
         fake_fcntl = SimpleNamespace(
             LOCK_EX=1,

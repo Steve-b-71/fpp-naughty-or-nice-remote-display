@@ -15,8 +15,7 @@ const NON_DEFAULTS = array(
     'gpioPin' => 0,
     'remoteEnabled' => false,
     'remoteUrl' => '',
-    'remoteSecret' => '',
-    'receiverSecret' => '',
+    'sharedSecret' => '',
     'receiverModel' => ''
 );
 
@@ -31,7 +30,18 @@ function non_read_settings()
     if ($stored !== false) {
         $decoded = json_decode($stored, true);
         if (is_array($decoded)) {
-            return array_merge(NON_DEFAULTS, $decoded);
+            $settings = array_merge(NON_DEFAULTS, $decoded);
+            if ($settings['sharedSecret'] === '') {
+                if ($settings['role'] === 'receiver' && !empty($decoded['receiverSecret'])) {
+                    $settings['sharedSecret'] = $decoded['receiverSecret'];
+                } elseif (!empty($decoded['remoteSecret'])) {
+                    $settings['sharedSecret'] = $decoded['remoteSecret'];
+                } elseif (!empty($decoded['receiverSecret'])) {
+                    $settings['sharedSecret'] = $decoded['receiverSecret'];
+                }
+            }
+            unset($settings['remoteSecret'], $settings['receiverSecret']);
+            return $settings;
         }
     }
     return NON_DEFAULTS;
@@ -72,13 +82,12 @@ function non_validate_settings($input, &$errors)
         'role' => non_post_string($input, 'role'),
         'remoteEnabled' => non_post_string($input, 'remoteEnabled') === '1',
         'remoteUrl' => non_post_string($input, 'remoteUrl'),
-        'remoteSecret' => non_post_string($input, 'remoteSecret'),
-        'receiverSecret' => non_post_string($input, 'receiverSecret'),
+        'sharedSecret' => non_post_string($input, 'sharedSecret'),
         'receiverModel' => non_post_string($input, 'receiverModel')
     );
 
     if (!in_array($settings['role'], array('sender', 'receiver'), true)) {
-        $errors[] = 'Choose Camera station or Projector display for the plugin role.';
+        $errors[] = 'Choose Camera (Sender) or Display (Receiver) for the plugin role.';
     }
     if (!preg_match('#^/dev/video[0-9]+$#', $settings['camera'])) {
         $errors[] = 'Choose a camera device such as /dev/video0.';
@@ -113,8 +122,10 @@ function non_validate_settings($input, &$errors)
         $settings['gpioPin'] = (int)$settings['gpioPin'];
     }
     if ($settings['role'] === 'receiver') {
-        if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['receiverSecret'])) {
-            $errors[] = 'Use a 32–128 character receiver secret containing only letters, numbers, hyphens, or underscores.';
+        $settings['remoteEnabled'] = false;
+        $settings['remoteUrl'] = '';
+        if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['sharedSecret'])) {
+            $errors[] = 'Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.';
         }
         if ($settings['receiverModel'] !== '' &&
             (!preg_match('/^[A-Za-z0-9 _.-]{1,64}$/', $settings['receiverModel']) ||
@@ -137,8 +148,8 @@ function non_validate_settings($input, &$errors)
             (isset($parts['port']) && ($parts['port'] < 1 || $parts['port'] > 65535))) {
             $errors[] = 'Enter a second FPP address such as http://192.168.1.20:8766.';
         }
-        if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['remoteSecret'])) {
-            $errors[] = 'Use a 32–128 character sender secret containing only letters, numbers, hyphens, or underscores.';
+        if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['sharedSecret'])) {
+            $errors[] = 'Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.';
         }
     }
 
@@ -244,7 +255,7 @@ function non_write_receiver_settings($settings, &$error)
     }
     $receiverSettings = array(
         'role' => $settings['role'],
-        'receiverSecret' => $settings['role'] === 'receiver' ? $settings['receiverSecret'] : '',
+        'receiverSecret' => $settings['role'] === 'receiver' ? $settings['sharedSecret'] : '',
         'receiverModel' => $settings['role'] === 'receiver' ? $settings['receiverModel'] : ''
     );
     try {
@@ -581,8 +592,8 @@ function non_selected($actual, $expected)
                 <label class="col-sm-3 control-label" for="role">Plugin role</label>
                 <div class="col-sm-9">
                     <select class="form-control" id="role" name="role">
-                        <option value="sender"<?php echo non_selected($pluginSettings['role'], 'sender'); ?>>Camera station (sender)</option>
-                        <option value="receiver"<?php echo non_selected($pluginSettings['role'], 'receiver'); ?>>Projector display (receiver)</option>
+                        <option value="sender"<?php echo non_selected($pluginSettings['role'], 'sender'); ?>>Camera (Sender)</option>
+                        <option value="receiver"<?php echo non_selected($pluginSettings['role'], 'receiver'); ?>>Display (Receiver)</option>
                     </select>
                     <p class="help-block">Install this same plugin on both FPP players. The camera station captures and composes the photo; the projector display receives and temporarily shows it.</p>
                 </div>
@@ -649,52 +660,49 @@ function non_selected($actual, $expected)
         </fieldset>
 
         <fieldset>
-            <legend>Second FPP photo display</legend>
+            <legend>Remote photo display</legend>
+            <?php if ($pluginSettings['role'] === 'receiver'): ?>
+                <div class="form-group">
+                    <label class="col-sm-3 control-label" for="receiverModel">Frame Buffer model</label>
+                    <div class="col-sm-9">
+                        <select class="form-control" id="receiverModel" name="receiverModel">
+                            <option value="">Select a model</option>
+                            <?php foreach ($models as $model): ?>
+                                <?php $modelName = isset($model['Name']) ? $model['Name'] : ''; ?>
+                                <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($pluginSettings['receiverModel'], $modelName); ?>>
+                                    <?php echo non_h($modelName); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p class="help-block">Choose the dedicated disabled Frame Buffer mapped to this Display (Receiver)'s HDMI output.</p>
+                    </div>
+                </div>
+            <?php endif; ?>
             <div class="form-group">
-                <label class="col-sm-3 control-label" for="receiverModel">Receiver Frame Buffer model</label>
+                <label class="col-sm-3 control-label" for="sharedSecret">Shared secret</label>
                 <div class="col-sm-9">
-                    <select class="form-control" id="receiverModel" name="receiverModel">
-                        <option value="">Select a model</option>
-                        <?php foreach ($models as $model): ?>
-                            <?php $modelName = isset($model['Name']) ? $model['Name'] : ''; ?>
-                            <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($pluginSettings['receiverModel'], $modelName); ?>>
-                                <?php echo non_h($modelName); ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                    <p class="help-block">On the Projector display FPP, choose its dedicated disabled FB model mapped to HDMI. The timed image effect disables it afterward so the normal show resumes.</p>
+                    <input class="form-control" id="sharedSecret" name="sharedSecret" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_-]{32,128}" autocomplete="off" value="<?php echo non_h($pluginSettings['sharedSecret']); ?>">
+                    <p class="help-block">Enter the same random 32–128 character secret (letters, numbers, hyphens, or underscores) on both FPPs. Authentication uses HMAC-SHA256; the secret itself is never sent over the LAN.</p>
                 </div>
             </div>
-            <div class="form-group">
-                <label class="col-sm-3 control-label" for="receiverSecret">Receiver shared secret</label>
-                <div class="col-sm-9">
-                    <input class="form-control" id="receiverSecret" name="receiverSecret" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_-]{32,128}" autocomplete="off" value="<?php echo non_h($pluginSettings['receiverSecret']); ?>">
-                    <p class="help-block">On the receiver, set a random 32–128 character secret using letters, numbers, hyphens, or underscores and save. Enter the same secret in the camera station's sender settings. Requests are authenticated with HMAC-SHA256; the secret itself is not sent over the LAN.</p>
+            <?php if ($pluginSettings['role'] === 'sender'): ?>
+                <div class="form-group">
+                    <label class="col-sm-3 control-label" for="remoteEnabled">Send photos to Display (Receiver)</label>
+                    <div class="col-sm-9">
+                        <select class="form-control" id="remoteEnabled" name="remoteEnabled">
+                            <option value="0"<?php echo empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Disabled</option>
+                            <option value="1"<?php echo !empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Enabled</option>
+                        </select>
+                    </div>
                 </div>
-            </div>
-            <div class="form-group">
-                <label class="col-sm-3 control-label" for="remoteEnabled">Send photos to second FPP</label>
-                <div class="col-sm-9">
-                    <select class="form-control" id="remoteEnabled" name="remoteEnabled">
-                        <option value="0"<?php echo empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Disabled</option>
-                        <option value="1"<?php echo !empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Enabled</option>
-                    </select>
-                    <p class="help-block">On the Camera station, enter the receiver's HTTP address and the same shared secret. Default receiver port: 8766. Restrict that port to your trusted LAN and the sender.</p>
+                <div class="form-group">
+                    <label class="col-sm-3 control-label" for="remoteUrl">Display (Receiver) address</label>
+                    <div class="col-sm-9">
+                        <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766">
+                        <p class="help-block">Enter the Display (Receiver)'s HTTP address. TCP port 8766 must be reachable over your trusted LAN.</p>
+                    </div>
                 </div>
-            </div>
-            <div class="form-group">
-                <label class="col-sm-3 control-label" for="remoteUrl">Second FPP address</label>
-                <div class="col-sm-9">
-                    <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766">
-                </div>
-            </div>
-            <div class="form-group">
-                <label class="col-sm-3 control-label" for="remoteSecret">Sender shared secret</label>
-                <div class="col-sm-9">
-                    <input class="form-control" id="remoteSecret" name="remoteSecret" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_-]{32,128}" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteSecret']); ?>">
-                    <p class="help-block">Enter the receiver's same 32–128 character secret. Photos are sent only after the local display starts; receiver failures do not prevent local display.</p>
-                </div>
-            </div>
+            <?php endif; ?>
         </fieldset>
 
         <fieldset>

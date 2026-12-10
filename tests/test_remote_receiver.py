@@ -74,7 +74,7 @@ class RemoteReceiverTests(unittest.TestCase):
                 worker_module.send_remote_image(
                     {
                         "remoteUrl": "http://192.168.1.20",
-                        "remoteSecret": "s" * 32,
+                        "sharedSecret": "s" * 32,
                     },
                     image_path,
                     10,

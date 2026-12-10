@@ -130,11 +130,11 @@ def validate_settings(settings):
         raise PluginError(str(error))
     role = settings.get("role", "sender")
     if role not in ("sender", "receiver"):
-        raise PluginError("Choose Camera station or Projector display for the plugin role.")
+        raise PluginError("Choose Camera (Sender) or Display (Receiver) for the plugin role.")
     if role == "receiver":
         raise PluginError("Photo capture is disabled in the Projector display role.")
     if settings.get("remoteEnabled", False):
-        secret = settings.get("remoteSecret")
+        secret = settings.get("sharedSecret")
         remote_display_url(settings.get("remoteUrl"))
         if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", secret):
             raise PluginError("Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.")
@@ -466,7 +466,7 @@ def send_remote_image(settings, image_path, duration):
         + image
     )
     signature = hmac.new(
-        settings["remoteSecret"].encode("utf-8"),
+        settings["sharedSecret"].encode("utf-8"),
         signed_data,
         hashlib.sha256,
     ).hexdigest()
