@@ -36,7 +36,7 @@ MAX_MODEL_PIXELS = 2_000_000
 MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
-VERDICT_MODES = {"random", "naughty", "nice"}
+VERDICT_MODES = {"random", "nice60", "naughty", "nice"}
 FRAME_STYLES = {"classic", "candy-cane", "holly", "snowflakes", "minimal", "none"}
 GPIO_PINS = {0, *range(2, 28)}
 
@@ -112,7 +112,7 @@ def validate_settings(settings):
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9 _.-]{1,64}", model) or ".." in model:
         raise PluginError("Select a valid Frame Buffer overlay model.")
     if settings.get("verdictMode") not in VERDICT_MODES:
-        raise PluginError("Choose Random, Always Naughty, or Always Nice.")
+        raise PluginError("Choose Random, 60% Nice / 40% Naughty, Always Naughty, or Always Nice.")
     try:
         duration = int(settings.get("duration"))
     except (TypeError, ValueError):
@@ -145,11 +145,13 @@ def validate_settings(settings):
 def choose_verdict(mode):
     if mode == "random":
         return random.choice(("Naughty", "Nice"))
+    if mode == "nice60":
+        return "Nice" if random.random() < 0.6 else "Naughty"
     if mode == "naughty":
         return "Naughty"
     if mode == "nice":
         return "Nice"
-    raise PluginError("Choose Random, Always Naughty, or Always Nice.")
+    raise PluginError("Choose Random, 60% Nice / 40% Naughty, Always Naughty, or Always Nice.")
 
 
 def validate_framebuffer_model(model):

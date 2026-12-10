@@ -105,8 +105,8 @@ function non_validate_settings($input, &$errors)
     if ($settings['autoStartLiveView'] && $settings['role'] === 'sender' && $settings['model'] === '') {
         $errors[] = 'Select the dedicated sender Frame Buffer model before enabling live view at startup.';
     }
-    if (!in_array($settings['verdictMode'], array('random', 'naughty', 'nice'), true)) {
-        $errors[] = 'Choose Random, Always Naughty, or Always Nice.';
+    if (!in_array($settings['verdictMode'], array('random', 'nice60', 'naughty', 'nice'), true)) {
+        $errors[] = 'Choose Random, 60% Nice / 40% Naughty, Always Naughty, or Always Nice.';
     }
     if (!preg_match('/^[0-9]+$/', $settings['duration']) ||
         (int)$settings['duration'] < 1 || (int)$settings['duration'] > 60) {
@@ -766,6 +766,7 @@ function non_selected($actual, $expected)
                 <div class="col-sm-9">
                     <select class="form-control" id="verdictMode" name="verdictMode">
                         <option value="random"<?php echo non_selected($pluginSettings['verdictMode'], 'random'); ?>>Random Naughty or Nice</option>
+                        <option value="nice60"<?php echo non_selected($pluginSettings['verdictMode'], 'nice60'); ?>>60% Nice / 40% Naughty</option>
                         <option value="naughty"<?php echo non_selected($pluginSettings['verdictMode'], 'naughty'); ?>>Always Naughty</option>
                         <option value="nice"<?php echo non_selected($pluginSettings['verdictMode'], 'nice'); ?>>Always Nice</option>
                     </select>

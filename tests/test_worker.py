@@ -42,6 +42,8 @@ class WorkerValidationTests(unittest.TestCase):
             "frameStyle": "classic",
         }
         self.assertEqual(worker.validate_settings(settings), 10)
+        settings["verdictMode"] = "nice60"
+        self.assertEqual(worker.validate_settings(settings), 10)
         settings["duration"] = 61
         with self.assertRaisesRegex(worker.PluginError, "1 to 60 seconds"):
             worker.validate_settings(settings)
@@ -129,6 +131,11 @@ class WorkerValidationTests(unittest.TestCase):
     def test_verdict_mode_can_be_deterministic(self):
         self.assertEqual(worker.choose_verdict("naughty"), "Naughty")
         self.assertEqual(worker.choose_verdict("nice"), "Nice")
+
+    def test_weighted_verdict_mode_uses_a_sixty_percent_nice_threshold(self):
+        with patch.object(worker.random, "random", side_effect=(0.5999, 0.6)):
+            self.assertEqual(worker.choose_verdict("nice60"), "Nice")
+            self.assertEqual(worker.choose_verdict("nice60"), "Naughty")
 
     def test_christmas_frame_styles_are_valid_and_add_decoration(self):
         settings = {
