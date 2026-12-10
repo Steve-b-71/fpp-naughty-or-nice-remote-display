@@ -17,20 +17,21 @@ This repository is public, so an FPP player can clone it without a private GitHu
 
 The optional GPIO trigger uses Raspberry Pi **BCM GPIO numbering**, an internal pull-up, and triggers when the selected pin is connected to ground. Wire a momentary button between the selected GPIO pin and a ground pin; never connect a GPIO pin to 5V. Avoid pins already used by other hardware. The plugin installs a systemd monitor service; it watches the saved pin selection and is inactive when **Disabled** is selected. Manual capture remains available regardless of GPIO configuration.
 
-Use **Start HDMI live view** to show the camera continuously on the HDMI/frame-buffer output mapped to the selected FB model. It takes over that dedicated model until you press **Stop HDMI live view**; FPP disables the model afterward so the normal output resumes. A manual or GPIO photo request stops live view before accessing the camera. Frames are sent directly to FPP's Pixel Overlay API and are not saved.
+Use **Start HDMI live view** to send camera frames directly to the configured FPP Frame Buffer model. It does not show a browser video preview. The model stays enabled until **Stop HDMI live view** is pressed; stopping disables it and restores normal FPP output. A manual or GPIO photo request stops live view before accessing the camera. Live frames are not saved.
 
 The image is sent to FPP's documented `Overlay Model Effect` command as an `Image` effect with a bounded duration. FPP clears and disables the model when that interval ends, returning the display to the current show. Temporary files are held under `plugindata/fpp-naughty-or-nice/` with private permissions; use **Clear temporary files** to remove leftovers from an interrupted process.
 
 ### Camera privacy
 
-Photos are captured only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. Live-view frames are sent to the connected HDMI display only while live view is enabled and are not saved. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws.
+Photos are captured only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. Live-view frames go only to the configured HDMI output while enabled and are not saved. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws.
+
+The stream uses FPP's [`PUT /api/overlays/model/{model}/data` image API](https://github.com/FalconChristmas/fpp/blob/10.5/docs/PixelOverlayBulkData.md) to send JPEG frames to the Frame Buffer model. The service records the active model so it can disable the model if the live-view process is interrupted and restarted.
 
 ## Display/camera behavior and validation
 
 The implementation was checked against the FPP 10.5 source contracts:
 
 - [`POST /api/command/{command}` accepts a JSON array](https://github.com/FalconChristmas/fpp/blob/10.5/src/commands/Commands.cpp#L1014-L1025), and FPP's [Image effect](https://github.com/FalconChristmas/fpp/blob/10.5/src/overlays/PixelOverlayEffects.cpp#L1623-L1785) accepts an absolute image path and a duration; it clears the image and disables a model that the effect auto-enabled.
-- The [Pixel Overlay bulk-data API](https://github.com/FalconChristmas/fpp/blob/10.5/docs/PixelOverlayBulkData.md) accepts encoded image frames with `PUT /api/overlays/model/{model}/data`. Live view sends frames to the selected FB model and disables it when stopped.
 - [Frame Buffer (FB) Pixel Overlay models](https://github.com/FalconChristmas/fpp/blob/10.5/www/help/pixeloverlaymodels.php) are intended for video/image output and are separate from channel-range models.
 
 Initial user testing on FPP 10.5 confirmed that the plugin installs, captures a photo from a USB camera, and displays the composed image. Hardware configurations vary, so verify the selected camera, frame-buffer mapping and return to the running show on the target player before public use. If capture fails, check that `fswebcam` is installed, the selected `/dev/videoN` exists, and the FPP service user can read/write the camera.

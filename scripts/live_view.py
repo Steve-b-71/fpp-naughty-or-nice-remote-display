@@ -27,6 +27,7 @@ FPP_API_BASE = "http://localhost/api/overlays/model"
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9 _.-]{1,64}$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
+STREAM_STATE_NAME = "live-view-state.json"
 
 
 class LiveViewError(Exception):
@@ -110,6 +111,18 @@ def disable_model(model):
     )
 
 
+def save_stream_state(data_directory, model):
+    path = Path(data_directory) / STREAM_STATE_NAME
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps({"model": model}), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(path)
+
+
+def remove_stream_state(data_directory):
+    (Path(data_directory) / STREAM_STATE_NAME).unlink(missing_ok=True)
+
+
 def configure_logging(log_path):
     handler = logging.handlers.WatchedFileHandler(log_path, encoding="utf-8")
     logging.basicConfig(
@@ -161,6 +174,12 @@ class LiveView:
 
     def status(self):
         with self._lock:
+            if self._capture is None:
+                try:
+                    self._recover_stale_model()
+                    self._capture_error = ""
+                except LiveViewError as error:
+                    self._capture_error = str(error)
             return {
                 "active": self._capture is not None,
                 "camera": self._camera,
@@ -182,6 +201,8 @@ class LiveView:
                     if self._camera == camera and self._resolution == resolution and self._model == model:
                         return self.status()
                     self._stop_locked()
+                else:
+                    self._recover_stale_model()
 
                 overlay_model = fpp_model_request(model, "", method="GET")
                 validate_framebuffer_model(overlay_model)
@@ -272,6 +293,7 @@ class LiveView:
 
     def _capture_frames(self, cv2, capture, stop_event, first_frame, model):
         failed_reads = 0
+        state_saved = False
         try:
             while not stop_event.is_set():
                 frame_start = time.monotonic()
@@ -291,6 +313,9 @@ class LiveView:
                     [int(cv2.IMWRITE_JPEG_QUALITY), 80],
                 )
                 if encoded:
+                    if not state_saved:
+                        save_stream_state(self.data_directory, model)
+                        state_saved = True
                     write_frame_to_model(model, jpeg.tobytes())
                     first_frame.set()
                 delay = (1 / 15) - (time.monotonic() - frame_start)
@@ -308,6 +333,7 @@ class LiveView:
 
     def _stop_locked(self):
         if self._capture is None:
+            self._recover_stale_model()
             return self.status()
 
         capture = self._capture
@@ -325,7 +351,8 @@ class LiveView:
         if model:
             try:
                 disable_model(model)
-            except LiveViewError as error:
+                remove_stream_state(self.data_directory)
+            except (LiveViewError, OSError) as error:
                 self._capture_error = str(error)
                 raise
 
@@ -341,6 +368,23 @@ class LiveView:
         release_lock(camera_lock)
         logging.info("Stopped live view.")
         return self.status()
+
+    def _recover_stale_model(self):
+        state_path = self.data_directory / STREAM_STATE_NAME
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise LiveViewError(f"Could not read the interrupted live-view state: {error}.", 500) from error
+        model = state.get("model") if isinstance(state, dict) else None
+        if not isinstance(model, str) or not MODEL_PATTERN.fullmatch(model) or ".." in model:
+            raise LiveViewError("The interrupted live-view state contains an invalid model name.", 500)
+        disable_model(model)
+        try:
+            state_path.unlink()
+        except OSError as error:
+            raise LiveViewError(f"The HDMI model was disabled, but live-view recovery state could not be removed: {error}.", 500) from error
 
 
 class LiveViewHandler(BaseHTTPRequestHandler):

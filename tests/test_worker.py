@@ -1,6 +1,10 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 WORKER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "worker.py"
@@ -85,6 +89,48 @@ class WorkerValidationTests(unittest.TestCase):
     def test_verdict_mode_can_be_deterministic(self):
         self.assertEqual(worker.choose_verdict("naughty"), "Naughty")
         self.assertEqual(worker.choose_verdict("nice"), "Nice")
+
+    def test_photo_stops_live_view_before_camera_capture(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "nice",
+            "duration": 1,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+        }
+        events = []
+        fake_fcntl = SimpleNamespace(
+            LOCK_EX=1,
+            LOCK_NB=2,
+            LOCK_UN=4,
+            flock=lambda *_args: None,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory) / "job-0123456789abcdef.json"
+            job.write_text(json.dumps(settings), encoding="utf-8")
+            with patch.object(worker, "fcntl", fake_fcntl), patch.object(
+                worker, "configure_logging"
+            ), patch.object(worker, "write_status"), patch.object(
+                worker, "stop_live_view", side_effect=lambda: events.append("stop")
+            ), patch.object(
+                worker, "get_model", return_value={"Type": "FB", "width": 64, "height": 32, "isActive": 0}
+            ), patch.object(
+                worker, "capture_camera", side_effect=lambda *_args: events.append("capture")
+            ), patch.object(worker, "compose_image"), patch.object(
+                worker, "start_fpp_image_effect"
+            ), patch.object(worker.time, "sleep"):
+                result = worker.run_job(
+                    str(job),
+                    str(Path(directory) / "plugin.log"),
+                    directory,
+                )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(events, ["stop", "capture"])
 
 
 if __name__ == "__main__":

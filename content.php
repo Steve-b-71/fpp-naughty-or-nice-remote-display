@@ -192,7 +192,7 @@ function non_live_view_status(&$error)
     $response = @file_get_contents(NON_LIVE_VIEW_URL . '/status', false, $context);
     $status = $response === false ? null : json_decode($response, true);
     if (!is_array($status) || !array_key_exists('active', $status)) {
-        $error = 'The live-view service is unavailable. Reinstall the plugin to add it.';
+        $error = 'The HDMI live-view service cannot be contacted. Check that the plugin service is running, then reload this page.';
         return array('active' => false);
     }
     if (!empty($status['error'])) {
@@ -237,24 +237,25 @@ function non_live_view_control($action, $settings, &$error)
 function non_worker_busy($directory)
 {
     $lock = @fopen($directory . '/worker.lock', 'c');
-    if ($lock !== false) {
-        $busy = !flock($lock, LOCK_EX | LOCK_NB);
-        if (!$busy) {
-            flock($lock, LOCK_UN);
-        }
-        fclose($lock);
-        if ($busy) {
-            return true;
-        }
+    if ($lock === false) {
+        return true;
+    }
+    $busy = !flock($lock, LOCK_EX | LOCK_NB);
+    if (!$busy) {
+        flock($lock, LOCK_UN);
+    }
+    fclose($lock);
+    if ($busy) {
+        return true;
     }
 
     $statusPath = $directory . '/status.json';
     if (is_file($statusPath)) {
         $status = json_decode(file_get_contents($statusPath), true);
         if (is_array($status) && isset($status['state'], $status['updatedAt']) &&
-            in_array($status['state'], array('queued', 'starting', 'displaying'), true)) {
+            $status['state'] === 'queued') {
             $updatedAt = strtotime($status['updatedAt']);
-            return $updatedAt !== false && time() - $updatedAt < 90;
+            return $updatedAt !== false && time() - $updatedAt < 10;
         }
     }
     return false;
@@ -359,7 +360,7 @@ $models = non_get_models($modelError);
 
 $noticeMessages = array(
     'saved' => 'Settings saved.',
-    'triggered' => 'Capture requested. The overlay will return to the show after its configured duration.',
+    'triggered' => 'Photo request queued. Check the Status section below for completion or failure.',
     'live-started' => 'Live view started. It will keep running until you stop it.',
     'live-stopped' => 'Live view stopped.',
     'no-temporary-files' => 'There are no temporary files to clear.',
@@ -402,19 +403,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pluginSettings = $submitted;
                 if ($action === 'save') {
                     $redirectNotice = 'saved';
-                } elseif ($action === 'trigger') {
-                    $triggerError = '';
-                    if (non_trigger_worker($pluginSettings, $triggerError)) {
-                        $redirectNotice = 'triggered';
-                    } else {
-                        $errors[] = $triggerError;
-                    }
                 } else {
-                    $liveViewError = '';
-                    if (non_live_view_control('start', $pluginSettings, $liveViewError)) {
-                        $redirectNotice = 'live-started';
+                    if ($action === 'trigger') {
+                        $triggerError = '';
+                        if (non_trigger_worker($pluginSettings, $triggerError)) {
+                            $redirectNotice = 'triggered';
+                        } else {
+                            $errors[] = $triggerError;
+                        }
                     } else {
-                        $errors[] = $liveViewError;
+                        $liveViewError = '';
+                        if (non_live_view_control('start', $pluginSettings, $liveViewError)) {
+                            $redirectNotice = 'live-started';
+                        } else {
+                            $errors[] = $liveViewError;
+                        }
                     }
                 }
             }

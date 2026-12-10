@@ -71,6 +71,6 @@
       }
     ],
     "closedCode": false,
-    "other": "The live camera view continues on the configured HDMI output until stopped. Camera operators are responsible for notices, consent, and public-area camera laws."
+    "other": "Live camera frames are sent to the configured FPP HDMI output only while live view is enabled. Camera operators are responsible for notices, consent, and public-area camera laws."
   }
 }

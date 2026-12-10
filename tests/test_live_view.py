@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -59,8 +60,68 @@ class LiveViewValidationTests(unittest.TestCase):
         self.assertEqual(request.data, b"jpeg-frame")
         self.assertEqual(request.get_header("Content-type"), "image/jpeg")
 
+    def test_stopping_disables_the_fpp_model(self):
+        response = MagicMock()
+        response.read.return_value = b'{"Status":"OK"}'
+        response.__enter__.return_value = response
+        with patch.object(live_view, "urlopen", return_value=response) as urlopen:
+            live_view.disable_model("HDMI Live View")
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "http://localhost/api/overlays/model/HDMI%20Live%20View/state",
+        )
+        self.assertEqual(request.get_method(), "PUT")
+        self.assertEqual(request.data, b'{"State": 0}')
+
     def test_live_view_starts_inactive(self):
         self.assertFalse(live_view.LiveView(Path("unused")).status()["active"])
+
+    def test_interrupted_stream_disables_its_model_during_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            live_view.save_stream_state(directory, "HDMI Live View")
+            service = live_view.LiveView(Path(directory))
+            with patch.object(live_view, "disable_model") as disable:
+                status = service.status()
+
+            self.assertFalse(status["active"])
+            disable.assert_called_once_with("HDMI Live View")
+            self.assertFalse((Path(directory) / live_view.STREAM_STATE_NAME).exists())
+
+    def test_failed_recovery_keeps_model_state_for_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / live_view.STREAM_STATE_NAME
+            live_view.save_stream_state(directory, "HDMI Live View")
+            service = live_view.LiveView(Path(directory))
+            with patch.object(
+                live_view, "disable_model", side_effect=live_view.LiveViewError("FPP unavailable.", 502)
+            ):
+                status = service.status()
+
+            self.assertEqual(status["error"], "FPP unavailable.")
+            self.assertTrue(state_path.exists())
+
+    def test_frame_persists_recovery_state_before_enabling_model(self):
+        service = live_view.LiveView(Path("unused"))
+        stop_event = MagicMock()
+        stop_event.is_set.side_effect = [False, True]
+        stop_event.wait.return_value = None
+        capture = MagicMock()
+        capture.read.return_value = (True, object())
+        cv2 = MagicMock()
+        cv2.imencode.return_value = (True, MagicMock(tobytes=lambda: b"jpeg-frame"))
+        sequence = []
+
+        with patch.object(live_view, "save_stream_state") as save_state, patch.object(
+            live_view, "write_frame_to_model"
+        ) as write_frame:
+            save_state.side_effect = lambda *args: sequence.append("state")
+            write_frame.side_effect = lambda *args: sequence.append("frame")
+            service._capture_frames(cv2, capture, stop_event, MagicMock(), "HDMI Live View")
+
+        self.assertEqual(sequence, ["state", "frame"])
+        write_frame.assert_called_once_with("HDMI Live View", b"jpeg-frame")
 
 
 if __name__ == "__main__":
