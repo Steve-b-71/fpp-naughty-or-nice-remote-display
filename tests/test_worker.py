@@ -114,6 +114,18 @@ class WorkerValidationTests(unittest.TestCase):
             "/media/plugindata/photo.png",
         ])
 
+    def test_local_fpp_model_request_uses_json_api(self):
+        response = type("Response", (), {
+            "__enter__": lambda self: self,
+            "__exit__": lambda self, *_args: None,
+            "read": lambda self: b'{"Type":"FB"}',
+        })()
+        with patch.object(worker, "urlopen", return_value=response) as urlopen:
+            result = worker.get_model("Photo Matrix")
+
+        self.assertEqual(result, {"Type": "FB"})
+        self.assertEqual(urlopen.call_args.args[0].full_url, "http://localhost/api/overlays/model/Photo%20Matrix")
+
     def test_verdict_mode_can_be_deterministic(self):
         self.assertEqual(worker.choose_verdict("naughty"), "Naughty")
         self.assertEqual(worker.choose_verdict("nice"), "Nice")
