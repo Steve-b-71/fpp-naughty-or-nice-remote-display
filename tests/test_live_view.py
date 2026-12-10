@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -77,6 +78,49 @@ class LiveViewValidationTests(unittest.TestCase):
 
     def test_live_view_starts_inactive(self):
         self.assertFalse(live_view.LiveView(Path("unused")).status()["active"])
+
+    def test_auto_start_settings_are_read_only_when_enabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = Path(directory) / live_view.AUTO_START_SETTINGS_NAME
+            settings = {
+                "autoStart": False,
+                "camera": "/dev/video0",
+                "resolution": "640x480",
+                "model": "HDMI Live View",
+            }
+            settings_path.write_text(json.dumps(settings), encoding="utf-8")
+            self.assertIsNone(live_view.load_auto_start_settings(directory))
+
+            settings["autoStart"] = True
+            settings_path.write_text(json.dumps(settings), encoding="utf-8")
+            self.assertEqual(
+                live_view.load_auto_start_settings(directory),
+                {
+                    "camera": "/dev/video0",
+                    "resolution": "640x480",
+                    "model": "HDMI Live View",
+                },
+            )
+
+    def test_boot_auto_start_retries_when_fpp_is_not_ready(self):
+        service = live_view.LiveView(Path("unused"))
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "HDMI Live View",
+        }
+        with patch.object(
+            service,
+            "start",
+            side_effect=[live_view.LiveViewError("FPP is not ready.", 502), {"active": True}],
+        ) as start, patch.object(live_view.time, "monotonic", side_effect=[0, 1]), patch.object(
+            service._auto_start_cancel, "wait", return_value=False
+        ):
+            service._start_on_boot(settings)
+
+        self.assertEqual(start.call_count, 2)
+        self.assertTrue(start.call_args.kwargs["automatic"])
+        self.assertEqual(service._startup_error, "")
 
     def test_resume_after_capture_schedules_live_view_restart(self):
         service = live_view.LiveView(Path("unused"))

@@ -28,6 +28,9 @@ CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9 _.-]{1,64}$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
 STREAM_STATE_NAME = "live-view-state.json"
+AUTO_START_SETTINGS_NAME = "live-view-settings.json"
+AUTO_START_RETRY_INTERVAL = 5
+AUTO_START_RETRY_WINDOW = 120
 
 
 class LiveViewError(Exception):
@@ -50,6 +53,28 @@ def validate_stream_settings(settings):
         raise ValueError("Choose a valid Frame Buffer model for the HDMI output.")
     width, height = (int(value) for value in resolution.split("x"))
     return camera, width, height, model
+
+
+def load_auto_start_settings(data_directory):
+    settings_path = Path(data_directory) / AUTO_START_SETTINGS_NAME
+    try:
+        saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"Could not read live-view startup settings: {error}.") from error
+    if not isinstance(saved, dict) or not isinstance(saved.get("autoStart"), bool):
+        raise ValueError("Live-view startup settings are invalid.")
+    if not saved["autoStart"]:
+        return None
+
+    stream_settings = {
+        "camera": saved.get("camera"),
+        "resolution": saved.get("resolution"),
+        "model": saved.get("model"),
+    }
+    validate_stream_settings(stream_settings)
+    return stream_settings
 
 
 def fpp_model_request(model, endpoint, method="GET", body=None, content_type="application/json"):
@@ -168,6 +193,8 @@ class LiveView:
         self._stop_event = None
         self._first_frame = None
         self._capture_error = ""
+        self._startup_error = ""
+        self._auto_start_cancel = threading.Event()
         self._camera = ""
         self._resolution = ""
         self._model = ""
@@ -185,10 +212,41 @@ class LiveView:
                 "camera": self._camera,
                 "resolution": self._resolution,
                 "model": self._model,
-                "error": self._capture_error,
+                "error": self._capture_error or self._startup_error,
             }
 
-    def start(self, settings, capture_worker_lock_held=False):
+    def start_on_boot(self, settings):
+        thread = threading.Thread(
+            target=self._start_on_boot,
+            args=(settings,),
+            name="live-view-boot-start",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def _start_on_boot(self, settings):
+        deadline = time.monotonic() + AUTO_START_RETRY_WINDOW
+        while not self._auto_start_cancel.is_set():
+            try:
+                self.start(settings, automatic=True)
+                self._startup_error = ""
+                logging.info("Started HDMI live view automatically after FPP startup.")
+                return
+            except (LiveViewError, ValueError) as error:
+                self._startup_error = str(error)
+                if isinstance(error, LiveViewError) and error.status != 409 and time.monotonic() < deadline:
+                    logging.warning("Live-view startup is waiting for FPP: %s", error)
+                    if self._auto_start_cancel.wait(AUTO_START_RETRY_INTERVAL):
+                        return
+                    continue
+                logging.error("Could not start HDMI live view automatically: %s", error)
+                return
+
+    def start(self, settings, capture_worker_lock_held=False, automatic=False):
+        if not automatic:
+            self._auto_start_cancel.set()
+            self._startup_error = ""
         camera, width, height, model = validate_stream_settings(settings)
         resolution = settings["resolution"]
         worker_lock = None
@@ -360,6 +418,8 @@ class LiveView:
             first_frame.set()
 
     def stop(self):
+        self._auto_start_cancel.set()
+        self._startup_error = ""
         with self._lock:
             return self._stop_locked()
 
@@ -500,6 +560,13 @@ def main(argv=None):
     data_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_directory, 0o700)
     server = create_server(data_directory, arguments.port)
+    try:
+        startup_settings = load_auto_start_settings(data_directory)
+    except (OSError, ValueError) as error:
+        logging.error("Could not load automatic live-view settings: %s", error)
+    else:
+        if startup_settings is not None:
+            server.live_view.start_on_boot(startup_settings)
     signal.signal(signal.SIGTERM, handle_shutdown_signal)
     logging.info("Live-view control service listening on localhost:%s.", arguments.port)
     try:

@@ -12,6 +12,7 @@ const NON_DEFAULTS = array(
     'naughtyCaption' => 'The elves are watching!',
     'niceCaption' => 'Santa says keep it up!',
     'frameStyle' => 'classic',
+    'autoStartLiveView' => false,
     'gpioPin' => 0,
     'remoteEnabled' => false,
     'remoteUrl' => '',
@@ -78,6 +79,7 @@ function non_validate_settings($input, &$errors)
         'naughtyCaption' => non_clean_text(isset($input['naughtyCaption']) ? $input['naughtyCaption'] : '', 100),
         'niceCaption' => non_clean_text(isset($input['niceCaption']) ? $input['niceCaption'] : '', 100),
         'frameStyle' => non_post_string($input, 'frameStyle'),
+        'autoStartLiveView' => non_post_string($input, 'autoStartLiveView') === '1',
         'gpioPin' => non_post_string($input, 'gpioPin'),
         'role' => non_post_string($input, 'role'),
         'remoteEnabled' => non_post_string($input, 'remoteEnabled') === '1',
@@ -99,6 +101,9 @@ function non_validate_settings($input, &$errors)
         (!preg_match('/^[A-Za-z0-9 _.-]{1,64}$/', $settings['model']) ||
          strpos($settings['model'], '..') !== false)) {
         $errors[] = 'The overlay model name contains unsupported characters.';
+    }
+    if ($settings['autoStartLiveView'] && $settings['role'] === 'sender' && $settings['model'] === '') {
+        $errors[] = 'Select the dedicated sender Frame Buffer model before enabling live view at startup.';
     }
     if (!in_array($settings['verdictMode'], array('random', 'naughty', 'nice'), true)) {
         $errors[] = 'Choose Random, Always Naughty, or Always Nice.';
@@ -124,6 +129,7 @@ function non_validate_settings($input, &$errors)
     if ($settings['role'] === 'receiver') {
         $settings['remoteEnabled'] = false;
         $settings['remoteUrl'] = '';
+        $settings['autoStartLiveView'] = false;
         if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['sharedSecret'])) {
             $errors[] = 'Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.';
         }
@@ -276,6 +282,46 @@ function non_write_receiver_settings($settings, &$error)
     if (!rename($temporary, $directory . '/receiver-settings.json')) {
         @unlink($temporary);
         $error = 'Could not activate receiver settings.';
+        return false;
+    }
+    return true;
+}
+
+function non_write_live_view_settings($settings, &$error)
+{
+    $directory = non_data_directory();
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+        $error = 'Could not create the private plugin data directory.';
+        return false;
+    }
+    if (!@chmod($directory, 0700)) {
+        $error = 'Could not secure the private plugin data directory.';
+        return false;
+    }
+    $liveViewSettings = array(
+        'autoStart' => $settings['role'] === 'sender' && !empty($settings['autoStartLiveView']),
+        'camera' => $settings['camera'],
+        'resolution' => $settings['resolution'],
+        'model' => $settings['model']
+    );
+    try {
+        $temporary = $directory . '/live-view-settings.json.tmp.' . bin2hex(random_bytes(4));
+    } catch (Exception $exception) {
+        $error = 'Could not create live-view startup settings.';
+        return false;
+    }
+    $payload = json_encode($liveViewSettings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $previousUmask = umask(0077);
+    $written = $payload !== false && file_put_contents($temporary, $payload, LOCK_EX) !== false;
+    umask($previousUmask);
+    if (!$written || !chmod($temporary, 0600)) {
+        @unlink($temporary);
+        $error = 'Could not save live-view startup settings.';
+        return false;
+    }
+    if (!rename($temporary, $directory . '/live-view-settings.json')) {
+        @unlink($temporary);
+        $error = 'Could not activate live-view startup settings.';
         return false;
     }
     return true;
@@ -508,6 +554,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = $gpioSettingsError;
             } elseif (!non_write_receiver_settings($submitted, $receiverSettingsError)) {
                 $errors[] = $receiverSettingsError;
+            } elseif (!non_write_live_view_settings($submitted, $liveViewSettingsError)) {
+                $errors[] = $liveViewSettingsError;
             } else {
                 $pluginSettings = $submitted;
                 if ($action === 'save') {
@@ -657,6 +705,16 @@ function non_selected($actual, $expected)
                     <p class="help-block">Choose a dedicated, disabled FB model mapped to the HDMI output. Live view temporarily takes over this model; stopping it returns to the normal FPP output.</p>
                 </div>
             </div>
+            <div class="form-group" data-role-field="sender"<?php echo $pluginSettings['role'] !== 'sender' ? ' hidden' : ''; ?>>
+                <label class="col-sm-3 control-label" for="autoStartLiveView">Start live view when FPP powers on</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="autoStartLiveView" name="autoStartLiveView"<?php echo $pluginSettings['role'] !== 'sender' ? ' disabled' : ''; ?>>
+                        <option value="0"<?php echo empty($pluginSettings['autoStartLiveView']) ? ' selected' : ''; ?>>Disabled</option>
+                        <option value="1"<?php echo !empty($pluginSettings['autoStartLiveView']) ? ' selected' : ''; ?>>Enabled</option>
+                    </select>
+                    <p class="help-block">When enabled, HDMI live view starts automatically after the next FPP power-on. Select the dedicated, disabled Frame Buffer model above.</p>
+                </div>
+            </div>
         </fieldset>
 
         <fieldset>
@@ -764,6 +822,10 @@ function non_selected($actual, $expected)
             </div>
         </div>
     </form>
+
+    <?php if ($liveViewError !== '' && empty($liveViewStatus['active'])): ?>
+        <p class="text-warning"><strong>HDMI live view:</strong> <?php echo non_h($liveViewError); ?></p>
+    <?php endif; ?>
 
     <?php if (!empty($liveViewStatus['active']) && !$workerBusy && $liveViewError === ''): ?>
         <div class="well">

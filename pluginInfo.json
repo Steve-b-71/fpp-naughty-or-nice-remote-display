@@ -40,7 +40,7 @@
       {
         "to": "the FPP HDMI/frame-buffer output",
         "what": "live camera frames",
-        "why": "operator live view while enabled",
+        "why": "operator live view while enabled, including when boot auto-start is opted into",
         "alwaysOn": false
       },
       {
