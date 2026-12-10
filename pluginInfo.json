@@ -2,11 +2,11 @@
   "repoName": "fpp-naughty-or-nice",
   "name": "Naughty or Nice",
   "author": "Steve B-71",
-  "description": "Captures camera photos on demand or from an optional Raspberry Pi GPIO button, displays Naughty-or-Nice overlays, and provides an operator-controlled HDMI live view.",
-  "homeURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice-live-view",
-  "srcURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice-live-view.git",
-  "bugURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice-live-view/issues",
-  "documentation": "https://github.com/Steve-b-71/fpp-naughty-or-nice-live-view/blob/main/README.md",
+  "description": "Captures camera photos on demand or from an optional Raspberry Pi GPIO button, displays Naughty-or-Nice overlays, and can send composed photos to a second authenticated FPP display.",
+  "homeURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice-remote-display",
+  "srcURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice-remote-display.git",
+  "bugURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice-remote-display/issues",
+  "documentation": "https://github.com/Steve-b-71/fpp-naughty-or-nice-remote-display/blob/main/README.md",
   "allowUpdates": 1,
   "releaseNotesStyle": "gitHistory",
   "versions": [
@@ -35,12 +35,18 @@
     ]
   },
   "privacy": {
-    "summary": "Captures and briefly stores a visitor photo when triggered, then deletes it. An operator-started live camera view temporarily displays on the configured FPP HDMI output.",
+    "summary": "Captures and briefly stores a visitor photo when triggered, then deletes it. When configured, the composed photo is sent over the trusted LAN to a second FPP using HMAC authentication and temporarily displayed there.",
     "sends": [
       {
         "to": "the FPP HDMI/frame-buffer output",
         "what": "live camera frames",
         "why": "operator live view while enabled",
+        "alwaysOn": false
+      },
+      {
+        "to": "the operator-configured second FPP on the local network",
+        "what": "the final composed PNG photo and display duration",
+        "why": "temporarily display the photo on the projector-connected FPP",
         "alwaysOn": false
       }
     ],
@@ -51,6 +57,13 @@
         "keptDays": 0,
         "canDelete": true,
         "where": "plugindata/fpp-naughty-or-nice/ (Clear temporary files button)"
+      },
+      {
+        "what": "Temporary received copies of composed photos",
+        "about": "visitors",
+        "keptDays": 0,
+        "canDelete": true,
+        "where": "plugindata/fpp-naughty-or-nice/ on the configured receiving FPP"
       }
     ],
     "sensors": [
@@ -59,7 +72,7 @@
         "stored": true
       }
     ],
-    "remoteAccess": "none",
+    "remoteAccess": "Optional authenticated photo delivery to an operator-configured FPP on the local network. Requests use a shared HMAC-SHA256 secret; the secret itself is not transmitted.",
     "systemChanges": [
       {
         "kind": "download",
@@ -67,10 +80,10 @@
       },
       {
         "kind": "service",
-        "what": "Installs and enables systemd services for the optional GPIO button and camera live view"
+        "what": "Installs and enables systemd services for the optional GPIO button and camera live view, plus a photo receiver that binds to TCP port 8766 only when configured as a receiver"
       }
     ],
     "closedCode": false,
-    "other": "Live camera frames are sent to the configured FPP HDMI output only while live view is enabled. Camera operators are responsible for notices, consent, and public-area camera laws."
+    "other": "Live camera frames are sent to the configured local HDMI output only while live view is enabled. Remote photo delivery is opt-in and should be restricted to a trusted LAN. The receiver accepts only signed, time-limited PNG uploads up to 20 MiB and deletes its temporary image after display. Camera operators are responsible for notices, consent, and public-area camera laws."
   }
 }

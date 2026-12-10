@@ -3,6 +3,7 @@
 const NON_PLUGIN_NAME = 'fpp-naughty-or-nice';
 const NON_LIVE_VIEW_URL = 'http://127.0.0.1:8765';
 const NON_DEFAULTS = array(
+    'role' => 'sender',
     'camera' => '/dev/video0',
     'resolution' => '640x480',
     'model' => '',
@@ -11,7 +12,12 @@ const NON_DEFAULTS = array(
     'naughtyCaption' => 'The elves are watching!',
     'niceCaption' => 'Santa says keep it up!',
     'frameStyle' => 'classic',
-    'gpioPin' => 0
+    'gpioPin' => 0,
+    'remoteEnabled' => false,
+    'remoteUrl' => '',
+    'remoteSecret' => '',
+    'receiverSecret' => '',
+    'receiverModel' => ''
 );
 
 function non_h($value)
@@ -62,9 +68,18 @@ function non_validate_settings($input, &$errors)
         'naughtyCaption' => non_clean_text(isset($input['naughtyCaption']) ? $input['naughtyCaption'] : '', 100),
         'niceCaption' => non_clean_text(isset($input['niceCaption']) ? $input['niceCaption'] : '', 100),
         'frameStyle' => non_post_string($input, 'frameStyle'),
-        'gpioPin' => non_post_string($input, 'gpioPin')
+        'gpioPin' => non_post_string($input, 'gpioPin'),
+        'role' => non_post_string($input, 'role'),
+        'remoteEnabled' => non_post_string($input, 'remoteEnabled') === '1',
+        'remoteUrl' => non_post_string($input, 'remoteUrl'),
+        'remoteSecret' => non_post_string($input, 'remoteSecret'),
+        'receiverSecret' => non_post_string($input, 'receiverSecret'),
+        'receiverModel' => non_post_string($input, 'receiverModel')
     );
 
+    if (!in_array($settings['role'], array('sender', 'receiver'), true)) {
+        $errors[] = 'Choose Camera station or Projector display for the plugin role.';
+    }
     if (!preg_match('#^/dev/video[0-9]+$#', $settings['camera'])) {
         $errors[] = 'Choose a camera device such as /dev/video0.';
     }
@@ -96,6 +111,35 @@ function non_validate_settings($input, &$errors)
         $errors[] = 'Choose a supported Raspberry Pi BCM GPIO pin.';
     } else {
         $settings['gpioPin'] = (int)$settings['gpioPin'];
+    }
+    if ($settings['role'] === 'receiver') {
+        if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['receiverSecret'])) {
+            $errors[] = 'Use a 32–128 character receiver secret containing only letters, numbers, hyphens, or underscores.';
+        }
+        if ($settings['receiverModel'] !== '' &&
+            (!preg_match('/^[A-Za-z0-9 _.-]{1,64}$/', $settings['receiverModel']) ||
+             strpos($settings['receiverModel'], '..') !== false)) {
+            $errors[] = 'Choose a valid receiver Frame Buffer model.';
+        } elseif ($settings['receiverModel'] === '') {
+            $errors[] = 'Select the dedicated receiver Frame Buffer model.';
+        }
+        $settings['gpioPin'] = 0;
+    }
+    if ($settings['remoteEnabled']) {
+        $remoteUrl = $settings['remoteUrl'];
+        $parts = is_string($remoteUrl) ? parse_url($remoteUrl) : false;
+        if ($parts === false || !isset($parts['scheme'], $parts['host']) ||
+            strtolower($parts['scheme']) !== 'http' ||
+            isset($parts['user']) || isset($parts['pass']) ||
+            substr($remoteUrl, -1) === ':' ||
+            (isset($parts['path']) && !in_array($parts['path'], array('', '/'), true)) ||
+            isset($parts['query']) || isset($parts['fragment']) ||
+            (isset($parts['port']) && ($parts['port'] < 1 || $parts['port'] > 65535))) {
+            $errors[] = 'Enter a second FPP address such as http://192.168.1.20:8766.';
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['remoteSecret'])) {
+            $errors[] = 'Use a 32–128 character sender secret containing only letters, numbers, hyphens, or underscores.';
+        }
     }
 
     return $settings;
@@ -167,6 +211,9 @@ function non_write_gpio_settings($settings, &$error)
         return false;
     }
 
+    if (isset($settings['role']) && $settings['role'] === 'receiver') {
+        $settings['gpioPin'] = 0;
+    }
     $payload = json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $previousUmask = umask(0077);
     $written = $payload !== false && file_put_contents($temporary, $payload, LOCK_EX) !== false;
@@ -179,6 +226,45 @@ function non_write_gpio_settings($settings, &$error)
     if (!rename($temporary, $directory . '/gpio-settings.json')) {
         @unlink($temporary);
         $error = 'Could not activate GPIO trigger settings.';
+        return false;
+    }
+    return true;
+}
+
+function non_write_receiver_settings($settings, &$error)
+{
+    $directory = non_data_directory();
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+        $error = 'Could not create the private plugin data directory.';
+        return false;
+    }
+    if (!@chmod($directory, 0700)) {
+        $error = 'Could not secure the private plugin data directory.';
+        return false;
+    }
+    $receiverSettings = array(
+        'role' => $settings['role'],
+        'receiverSecret' => $settings['role'] === 'receiver' ? $settings['receiverSecret'] : '',
+        'receiverModel' => $settings['role'] === 'receiver' ? $settings['receiverModel'] : ''
+    );
+    try {
+        $temporary = $directory . '/receiver-settings.json.tmp.' . bin2hex(random_bytes(4));
+    } catch (Exception $exception) {
+        $error = 'Could not create a secure receiver settings file.';
+        return false;
+    }
+    $payload = json_encode($receiverSettings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $previousUmask = umask(0077);
+    $written = $payload !== false && file_put_contents($temporary, $payload, LOCK_EX) !== false;
+    umask($previousUmask);
+    if (!$written || !chmod($temporary, 0600)) {
+        @unlink($temporary);
+        $error = 'Could not save receiver authentication settings.';
+        return false;
+    }
+    if (!rename($temporary, $directory . '/receiver-settings.json')) {
+        @unlink($temporary);
+        $error = 'Could not activate receiver settings.';
         return false;
     }
     return true;
@@ -281,6 +367,10 @@ function non_clear_temporary_files($directory)
 
 function non_trigger_worker($settings, &$error)
 {
+    if (isset($settings['role']) && $settings['role'] !== 'sender') {
+        $error = 'Photo capture is available only in the Camera station role.';
+        return false;
+    }
     $fppSettings = isset($GLOBALS['settings']) && is_array($GLOBALS['settings'])
         ? $GLOBALS['settings']
         : array();
@@ -393,12 +483,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'save' || $action === 'trigger' || $action === 'live_start') {
         $submitted = non_validate_settings($_POST, $errors);
+        if ($action === 'trigger' && $submitted['role'] !== 'sender') {
+            $errors[] = 'Photo capture is available only in the Camera station role.';
+        }
+        if ($action === 'live_start' && $submitted['role'] !== 'sender') {
+            $errors[] = 'HDMI live view is available only in the Camera station role.';
+        }
         if (!$errors) {
             $encoded = json_encode($submitted, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if ($encoded === false || !WriteSettingToFile('Settings', $encoded, NON_PLUGIN_NAME)) {
                 $errors[] = 'FPP could not save the plugin settings.';
             } elseif (!non_write_gpio_settings($submitted, $gpioSettingsError)) {
                 $errors[] = $gpioSettingsError;
+            } elseif (!non_write_receiver_settings($submitted, $receiverSettingsError)) {
+                $errors[] = $receiverSettingsError;
             } else {
                 $pluginSettings = $submitted;
                 if ($action === 'save') {
@@ -480,6 +578,16 @@ function non_selected($actual, $expected)
         <fieldset>
             <legend>Camera and HDMI output</legend>
             <div class="form-group">
+                <label class="col-sm-3 control-label" for="role">Plugin role</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="role" name="role">
+                        <option value="sender"<?php echo non_selected($pluginSettings['role'], 'sender'); ?>>Camera station (sender)</option>
+                        <option value="receiver"<?php echo non_selected($pluginSettings['role'], 'receiver'); ?>>Projector display (receiver)</option>
+                    </select>
+                    <p class="help-block">Install this same plugin on both FPP players. The camera station captures and composes the photo; the projector display receives and temporarily shows it.</p>
+                </div>
+            </div>
+            <div class="form-group">
                 <label class="col-sm-3 control-label" for="gpioPin">GPIO photo trigger</label>
                 <div class="col-sm-9">
                     <select class="form-control" id="gpioPin" name="gpioPin">
@@ -541,6 +649,55 @@ function non_selected($actual, $expected)
         </fieldset>
 
         <fieldset>
+            <legend>Second FPP photo display</legend>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="receiverModel">Receiver Frame Buffer model</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="receiverModel" name="receiverModel">
+                        <option value="">Select a model</option>
+                        <?php foreach ($models as $model): ?>
+                            <?php $modelName = isset($model['Name']) ? $model['Name'] : ''; ?>
+                            <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($pluginSettings['receiverModel'], $modelName); ?>>
+                                <?php echo non_h($modelName); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <p class="help-block">On the Projector display FPP, choose its dedicated disabled FB model mapped to HDMI. The timed image effect disables it afterward so the normal show resumes.</p>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="receiverSecret">Receiver shared secret</label>
+                <div class="col-sm-9">
+                    <input class="form-control" id="receiverSecret" name="receiverSecret" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_-]{32,128}" autocomplete="off" value="<?php echo non_h($pluginSettings['receiverSecret']); ?>">
+                    <p class="help-block">On the receiver, set a random 32–128 character secret using letters, numbers, hyphens, or underscores and save. Enter the same secret in the camera station's sender settings. Requests are authenticated with HMAC-SHA256; the secret itself is not sent over the LAN.</p>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="remoteEnabled">Send photos to second FPP</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="remoteEnabled" name="remoteEnabled">
+                        <option value="0"<?php echo empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Disabled</option>
+                        <option value="1"<?php echo !empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Enabled</option>
+                    </select>
+                    <p class="help-block">On the Camera station, enter the receiver's HTTP address and the same shared secret. Default receiver port: 8766. Restrict that port to your trusted LAN and the sender.</p>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="remoteUrl">Second FPP address</label>
+                <div class="col-sm-9">
+                    <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766">
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="remoteSecret">Sender shared secret</label>
+                <div class="col-sm-9">
+                    <input class="form-control" id="remoteSecret" name="remoteSecret" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_-]{32,128}" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteSecret']); ?>">
+                    <p class="help-block">Enter the receiver's same 32–128 character secret. Photos are sent only after the local display starts; receiver failures do not prevent local display.</p>
+                </div>
+            </div>
+        </fieldset>
+
+        <fieldset>
             <legend>Verdict and appearance</legend>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="verdictMode">Verdict</label>
@@ -590,10 +747,14 @@ function non_selected($actual, $expected)
         <div class="form-group">
             <div class="col-sm-offset-3 col-sm-9">
                 <button class="btn btn-default" type="submit" name="action" value="save">Save settings</button>
+                <?php if ($pluginSettings['role'] === 'sender'): ?>
                 <button class="btn btn-primary" type="submit" name="action" value="trigger"<?php echo $workerBusy ? ' disabled' : ''; ?>>Take photo and display</button>
+                <?php endif; ?>
+                <?php if ($pluginSettings['role'] === 'sender' || !empty($liveViewStatus['active'])): ?>
                 <button class="btn btn-info" type="submit" name="action" value="<?php echo !empty($liveViewStatus['active']) ? 'live_stop' : 'live_start'; ?>"<?php echo ($workerBusy || ($liveViewError !== '' && empty($liveViewStatus['active']))) ? ' disabled' : ''; ?>>
                     <?php echo !empty($liveViewStatus['active']) ? 'Stop HDMI live view' : 'Start HDMI live view'; ?>
                 </button>
+                <?php endif; ?>
             </div>
         </div>
     </form>
@@ -606,7 +767,9 @@ function non_selected($actual, $expected)
 
     <hr>
     <h3>Status</h3>
-    <?php if ($workerBusy): ?>
+    <?php if ($pluginSettings['role'] === 'receiver'): ?>
+        <p>Receiver role is active on TCP port 8766. Accepted photos are shown on the configured Frame Buffer model and removed automatically after the timed display.</p>
+    <?php elseif ($workerBusy): ?>
         <p><strong>A capture or timed display is in progress.</strong> This page updates automatically.</p>
     <?php elseif (!empty($status['state'])): ?>
         <p><strong><?php echo non_h(ucfirst($status['state'])); ?>:</strong>
@@ -618,13 +781,15 @@ function non_selected($actual, $expected)
         <p>No capture has been run yet.</p>
     <?php endif; ?>
 
-    <form method="post">
-        <button class="btn btn-default" type="submit" name="action" value="clear"<?php echo $workerBusy ? ' disabled' : ''; ?>>Clear temporary files</button>
-        <p class="help-block">Photos and composites are removed automatically when the timed display finishes. This also removes any leftovers from an interrupted run.</p>
-    </form>
+    <?php if ($pluginSettings['role'] === 'sender'): ?>
+        <form method="post">
+            <button class="btn btn-default" type="submit" name="action" value="clear"<?php echo $workerBusy ? ' disabled' : ''; ?>>Clear temporary files</button>
+            <p class="help-block">Photos and composites are removed automatically when the timed display finishes. This also removes any leftovers from an interrupted run.</p>
+        </form>
+    <?php endif; ?>
 
     <div class="alert alert-info" role="note">
-        The plugin captures only when you press the on-screen button or an enabled GPIO button. HDMI live view runs until stopped; a photo request stops it first. Live frames are sent to the selected Frame Buffer model and are not saved. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
+        The Camera station captures only when you press the on-screen button or an enabled GPIO button. HDMI live view runs until stopped; a photo request stops it first. Live frames are sent to the selected local Frame Buffer model and are not saved. When remote delivery is enabled, the final composed image is sent to the configured FPP receiver and its temporary copy is deleted after display. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
 

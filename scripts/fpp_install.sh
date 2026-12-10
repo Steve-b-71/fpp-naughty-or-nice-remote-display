@@ -44,7 +44,25 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
+cat > "/etc/systemd/system/${PLUGIN_NAME}-remote-receiver.service" <<EOF
+[Unit]
+Description=Naughty or Nice authenticated photo receiver
+After=local-fs.target network.target
+
+[Service]
+Type=simple
+User=fpp
+WorkingDirectory=${PLUGIN_DIR}/scripts
+ExecStart=/usr/bin/python3 ${PLUGIN_DIR}/scripts/remote_receiver.py --settings ${DATA_DIR}/receiver-settings.json --data-directory ${DATA_DIR} --log ${LOG_DIR}/plugin-${PLUGIN_NAME}-remote-receiver.log --port 8766
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable --now "${PLUGIN_NAME}-gpio.service"
 systemctl enable --now "${PLUGIN_NAME}-live-view.service"
+systemctl enable --now "${PLUGIN_NAME}-remote-receiver.service"
 systemctl restart "${PLUGIN_NAME}-live-view.service"

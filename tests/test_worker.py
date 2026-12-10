@@ -79,6 +79,34 @@ class WorkerValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(worker.PluginError, "supported Raspberry Pi BCM GPIO pin"):
             worker.validate_settings(settings)
 
+    def test_remote_sender_settings_require_http_address_and_shared_secret(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "random",
+            "duration": 10,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+            "remoteEnabled": True,
+            "remoteUrl": "http://192.168.1.20",
+            "remoteSecret": "a" * 32,
+        }
+        self.assertEqual(worker.validate_settings(settings), 10)
+        settings["remoteUrl"] = "https://192.168.1.20"
+        with self.assertRaisesRegex(worker.PluginError, "second FPP address"):
+            worker.validate_settings(settings)
+        settings["remoteUrl"] = "http://192.168.1.20:invalid"
+        with self.assertRaisesRegex(worker.PluginError, "valid port"):
+            worker.validate_settings(settings)
+        settings["remoteUrl"] = "http://192.168.1.20:"
+        with self.assertRaisesRegex(worker.PluginError, "second FPP address"):
+            worker.validate_settings(settings)
+        settings["remoteUrl"] = "http://192.168.1.20:0"
+        with self.assertRaisesRegex(worker.PluginError, "valid port"):
+            worker.validate_settings(settings)
+
     def test_effect_arguments_use_fpp_timed_image_effect(self):
         args = worker.build_effect_arguments("Photo Matrix", 10, "/media/plugindata/photo.png")
         self.assertEqual(args, [
@@ -131,6 +159,52 @@ class WorkerValidationTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(events, ["stop", "capture"])
+
+    def test_remote_delivery_failure_does_not_skip_local_display(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "nice",
+            "duration": 1,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+            "remoteEnabled": True,
+            "remoteUrl": "http://192.168.1.20:8766",
+            "remoteSecret": "a" * 32,
+        }
+        fake_fcntl = SimpleNamespace(
+            LOCK_EX=1,
+            LOCK_NB=2,
+            LOCK_UN=4,
+            flock=lambda *_args: None,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory) / "job-0123456789abcdef.json"
+            job.write_text(json.dumps(settings), encoding="utf-8")
+            status_calls = []
+            with patch.object(worker, "fcntl", fake_fcntl), patch.object(
+                worker, "configure_logging"
+            ), patch.object(
+                worker, "write_status", side_effect=lambda _directory, state, message, *_args: status_calls.append((state, message))
+            ), patch.object(worker, "stop_live_view"), patch.object(
+                worker, "get_model", return_value={"Type": "FB", "width": 64, "height": 32, "isActive": 0}
+            ), patch.object(worker, "capture_camera"), patch.object(worker, "compose_image"), patch.object(
+                worker, "start_fpp_image_effect"
+            ) as start_local, patch.object(
+                worker, "send_remote_image", side_effect=worker.PluginError("receiver unavailable")
+            ), patch.object(worker.time, "sleep"):
+                result = worker.run_job(
+                    str(job),
+                    str(Path(directory) / "plugin.log"),
+                    directory,
+                )
+
+        self.assertEqual(result, 1)
+        start_local.assert_called_once()
+        self.assertTrue(any(state == "partial" and "displayed locally" in message for state, message in status_calls))
 
 
 if __name__ == "__main__":

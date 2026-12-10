@@ -2,6 +2,8 @@
 """Capture and display a one-shot Naughty or Nice image on an FPP overlay."""
 
 import argparse
+import hashlib
+import hmac
 import json
 import logging
 import logging.handlers
@@ -16,8 +18,8 @@ import sys
 import time
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 try:
     import fcntl
@@ -30,6 +32,7 @@ API_BASE = "http://localhost/api"
 LIVE_VIEW_CONTROL_URL = "http://127.0.0.1:8765"
 MAX_DURATION_SECONDS = 60
 MAX_MODEL_PIXELS = 2_000_000
+MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
 VERDICT_MODES = {"random", "naughty", "nice"}
@@ -39,6 +42,37 @@ GPIO_PINS = {0, *range(2, 28)}
 
 class PluginError(Exception):
     """A user-actionable plugin operation failure."""
+
+
+class NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def remote_display_url(value):
+    if not isinstance(value, str):
+        raise PluginError("Enter the second FPP's HTTP address.")
+    try:
+        parsed_url = urlsplit(value)
+        hostname = parsed_url.hostname
+        port = parsed_url.port
+    except ValueError as error:
+        raise PluginError("Enter a valid second FPP address and port.") from error
+    if (
+        parsed_url.scheme != "http"
+        or not hostname
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+        or parsed_url.netloc.endswith(":")
+        or parsed_url.path not in ("", "/")
+        or parsed_url.query
+        or parsed_url.fragment
+    ):
+        raise PluginError("Enter a second FPP address such as http://192.168.1.20:8766.")
+    if port is not None and not 1 <= port <= 65535:
+        raise PluginError("Enter a valid port in the second FPP address.")
+    formatted_host = f"[{hostname}]" if ":" in hostname else hostname
+    return f"http://{formatted_host}:{port or 8766}/display"
 
 
 def validate_gpio_pin(pin):
@@ -94,6 +128,16 @@ def validate_settings(settings):
         validate_gpio_pin(settings.get("gpioPin", 0))
     except ValueError as error:
         raise PluginError(str(error))
+    role = settings.get("role", "sender")
+    if role not in ("sender", "receiver"):
+        raise PluginError("Choose Camera station or Projector display for the plugin role.")
+    if role == "receiver":
+        raise PluginError("Photo capture is disabled in the Projector display role.")
+    if settings.get("remoteEnabled", False):
+        secret = settings.get("remoteSecret")
+        remote_display_url(settings.get("remoteUrl"))
+        if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", secret):
+            raise PluginError("Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.")
     return duration
 
 
@@ -356,6 +400,56 @@ def start_fpp_image_effect(model_name, duration, image_path):
         raise PluginError(f"FPP rejected the Image effect: {response_body[:200]}")
 
 
+def send_remote_image(settings, image_path, duration):
+    try:
+        image = Path(image_path).read_bytes()
+    except OSError as error:
+        raise PluginError(f"Could not read the composed photo for remote delivery: {error}.") from error
+    if not image or len(image) > MAX_REMOTE_IMAGE_BYTES:
+        raise PluginError("The composed image is empty or too large to send to the second FPP.")
+
+    url = remote_display_url(settings["remoteUrl"])
+    timestamp = str(int(time.time()))
+    nonce = secrets.token_hex(16)
+    signed_data = (
+        timestamp.encode("ascii")
+        + b"."
+        + nonce.encode("ascii")
+        + b"."
+        + str(duration).encode("ascii")
+        + b"."
+        + image
+    )
+    signature = hmac.new(
+        settings["remoteSecret"].encode("utf-8"),
+        signed_data,
+        hashlib.sha256,
+    ).hexdigest()
+    request = Request(
+        url,
+        data=image,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "image/png",
+            "X-NON-Timestamp": timestamp,
+            "X-NON-Nonce": nonce,
+            "X-NON-Signature": signature,
+            "X-NON-Duration": str(duration),
+        },
+        method="POST",
+    )
+    try:
+        opener = build_opener(NoRedirectHandler())
+        with opener.open(request, timeout=8) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        raise PluginError(f"The second FPP rejected the photo (HTTP {error.code}).") from error
+    except (URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise PluginError(f"Could not deliver the photo to the second FPP: {error}.") from error
+    if not isinstance(result, dict) or not result.get("ok"):
+        raise PluginError("The second FPP returned an invalid delivery response.")
+
+
 def write_status(directory, state, message, verdict=None):
     status = {"state": state, "message": message, "updatedAt": current_time()}
     if verdict:
@@ -411,10 +505,30 @@ def run_job(job_path, log_path, data_directory):
             model = get_model(settings["model"])
             validate_framebuffer_model(model)
             start_fpp_image_effect(settings["model"], duration, composite)
+            remote_error = None
+            if settings.get("remoteEnabled", False):
+                write_status(directory, "sending", "The local display is running; sending the photo to the second FPP.", verdict)
+                try:
+                    send_remote_image(settings, composite, duration)
+                    logging.info("Delivered the composed image to the second FPP.")
+                except PluginError as error:
+                    remote_error = str(error)
+                    logging.error("Remote photo delivery failed: %s", error)
             write_status(directory, "displaying", "The timed FPP overlay is running.", verdict)
             logging.info("Started %s image overlay on model %s for %s seconds.", verdict, settings["model"], duration)
             time.sleep(duration + 0.5)
-            write_status(directory, "complete", "The overlay interval ended; FPP returned the model to its disabled state.", verdict)
+            if remote_error:
+                write_status(
+                    directory,
+                    "partial",
+                    f"The photo displayed locally, but the second FPP did not confirm delivery: {remote_error}",
+                    verdict,
+                )
+                return 1
+            complete_message = "The overlay interval ended; FPP returned the model to its disabled state."
+            if settings.get("remoteEnabled", False):
+                complete_message += " The second FPP also received the photo."
+            write_status(directory, "complete", complete_message, verdict)
             return 0
         except (PluginError, OSError, ValueError, json.JSONDecodeError, URLError, subprocess.SubprocessError) as error:
             logging.error("Naughty or Nice operation failed: %s", error)
