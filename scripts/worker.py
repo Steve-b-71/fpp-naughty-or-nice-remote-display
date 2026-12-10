@@ -212,7 +212,7 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
         raise PluginError(f"Could not read the captured camera image: {error}.")
 
     draw = ImageDraw.Draw(image, "RGBA")
-    margin = max(2, min(width, height) // 24)
+    margin = max(2, min(width, height) // 40)
     if frame_style == "classic":
         draw.rectangle((1, 1, width - 2, height - 2), outline=(255, 215, 0, 255), width=max(1, margin // 2))
         draw.rectangle((margin, margin, width - margin - 1, height - margin - 1), outline=(255, 255, 255, 220), width=1)
@@ -231,16 +231,16 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
             draw.rectangle((width - stripe, y, width - 1, min(y + stripe - 1, height - 1)), fill=color)
 
     title = verdict.upper()
-    title_size = max(6, min(72, height // 5, width // max(5, len(title))))
+    title_size = max(4, min(48, height // 10, width // max(5, len(title))))
     title_font = load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", title_size)
-    caption_size = max(6, min(28, height // 12))
+    caption_size = max(4, min(18, height // 24))
     caption_font = load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", caption_size)
     title_box = draw.textbbox((0, 0), title, font=title_font)
     title_width = title_box[2] - title_box[0]
     title_height = title_box[3] - title_box[1]
     caption_lines = wrap_caption(draw, caption, caption_font, max(1, width - 2 * margin))
     caption_height = max(1, len(caption_lines)) * (caption_size + 2)
-    panel_height = min(height, title_height + caption_height + 4 * margin)
+    panel_height = min(height, title_height + caption_height + 2 * margin)
     panel_top = max(0, height - panel_height)
     draw.rectangle((0, panel_top, width, height), fill=(0, 0, 0, 178))
 
