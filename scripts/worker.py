@@ -243,13 +243,14 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
     bottom_padding = 2 * margin
     if frame_style == "candy-cane":
         bottom_padding = max(bottom_padding, max(2, min(width, height) // 16) + margin)
-    text_height = title_height + margin // 2 + caption_height
+    title_caption_gap = 2 * margin
+    text_height = title_height + title_caption_gap + caption_height
     title_y = max(margin, height - bottom_padding - text_height)
 
     title_color = (235, 65, 65, 255) if verdict == "Naughty" else (70, 235, 125, 255)
     title_x = max(margin, (width - title_width) // 2)
     draw.text((title_x, title_y), title, font=title_font, fill=title_color, stroke_width=1, stroke_fill=(0, 0, 0, 230))
-    y = min(height, title_y + title_height + margin // 2)
+    y = min(height, title_y + title_height + title_caption_gap)
     for line in caption_lines:
         box = draw.textbbox((0, 0), line, font=caption_font)
         line_width = box[2] - box[0]
