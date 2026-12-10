@@ -661,23 +661,37 @@ function non_selected($actual, $expected)
 
         <fieldset>
             <legend>Remote photo display</legend>
-            <?php if ($pluginSettings['role'] === 'receiver'): ?>
-                <div class="form-group">
-                    <label class="col-sm-3 control-label" for="receiverModel">Frame Buffer model</label>
-                    <div class="col-sm-9">
-                        <select class="form-control" id="receiverModel" name="receiverModel">
-                            <option value="">Select a model</option>
-                            <?php foreach ($models as $model): ?>
-                                <?php $modelName = isset($model['Name']) ? $model['Name'] : ''; ?>
-                                <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($pluginSettings['receiverModel'], $modelName); ?>>
-                                    <?php echo non_h($modelName); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                        <p class="help-block">Choose the dedicated disabled Frame Buffer mapped to this Display (Receiver)'s HDMI output.</p>
-                    </div>
+            <div class="form-group" data-role-field="receiver"<?php echo $pluginSettings['role'] !== 'receiver' ? ' hidden' : ''; ?>>
+                <label class="col-sm-3 control-label" for="receiverModel">Frame Buffer model</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="receiverModel" name="receiverModel"<?php echo $pluginSettings['role'] !== 'receiver' ? ' disabled' : ''; ?>>
+                        <option value="">Select a model</option>
+                        <?php foreach ($models as $model): ?>
+                            <?php $modelName = isset($model['Name']) ? $model['Name'] : ''; ?>
+                            <option value="<?php echo non_h($modelName); ?>"<?php echo non_selected($pluginSettings['receiverModel'], $modelName); ?>>
+                                <?php echo non_h($modelName); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <p class="help-block">Choose the dedicated disabled Frame Buffer mapped to this Display (Receiver)'s HDMI output.</p>
                 </div>
-            <?php endif; ?>
+            </div>
+            <div class="form-group" data-role-field="sender"<?php echo $pluginSettings['role'] !== 'sender' ? ' hidden' : ''; ?>>
+                <label class="col-sm-3 control-label" for="remoteEnabled">Send photos to Display (Receiver)</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="remoteEnabled" name="remoteEnabled"<?php echo $pluginSettings['role'] !== 'sender' ? ' disabled' : ''; ?>>
+                        <option value="0"<?php echo empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Disabled</option>
+                        <option value="1"<?php echo !empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Enabled</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group" data-role-field="sender"<?php echo $pluginSettings['role'] !== 'sender' ? ' hidden' : ''; ?>>
+                <label class="col-sm-3 control-label" for="remoteUrl">Display (Receiver) address</label>
+                <div class="col-sm-9">
+                    <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766"<?php echo $pluginSettings['role'] !== 'sender' ? ' disabled' : ''; ?>>
+                    <p class="help-block">Enter the Display (Receiver)'s HTTP address. TCP port 8766 must be reachable over your trusted LAN.</p>
+                </div>
+            </div>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="sharedSecret">Shared secret</label>
                 <div class="col-sm-9">
@@ -685,24 +699,6 @@ function non_selected($actual, $expected)
                     <p class="help-block">Enter the same random 32–128 character secret (letters, numbers, hyphens, or underscores) on both FPPs. Authentication uses HMAC-SHA256; the secret itself is never sent over the LAN.</p>
                 </div>
             </div>
-            <?php if ($pluginSettings['role'] === 'sender'): ?>
-                <div class="form-group">
-                    <label class="col-sm-3 control-label" for="remoteEnabled">Send photos to Display (Receiver)</label>
-                    <div class="col-sm-9">
-                        <select class="form-control" id="remoteEnabled" name="remoteEnabled">
-                            <option value="0"<?php echo empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Disabled</option>
-                            <option value="1"<?php echo !empty($pluginSettings['remoteEnabled']) ? ' selected' : ''; ?>>Enabled</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label class="col-sm-3 control-label" for="remoteUrl">Display (Receiver) address</label>
-                    <div class="col-sm-9">
-                        <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766">
-                        <p class="help-block">Enter the Display (Receiver)'s HTTP address. TCP port 8766 must be reachable over your trusted LAN.</p>
-                    </div>
-                </div>
-            <?php endif; ?>
         </fieldset>
 
         <fieldset>
@@ -800,6 +796,24 @@ function non_selected($actual, $expected)
         The Camera station captures only when you press the on-screen button or an enabled GPIO button. HDMI live view runs until stopped; a photo request pauses and then restores it if it was active. Otherwise, FPP returns to the normal show after the timed photo display. Live frames are sent to the selected local Frame Buffer model and are not saved. When remote delivery is enabled, the final composed image is sent to the configured FPP receiver and its temporary copy is deleted after display. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
+
+<script>
+    (function () {
+        var roleSelect = document.getElementById('role');
+        var roleFields = document.querySelectorAll('[data-role-field]');
+        function updateRoleFields() {
+            Array.prototype.forEach.call(roleFields, function (field) {
+                var active = field.getAttribute('data-role-field') === roleSelect.value;
+                field.hidden = !active;
+                Array.prototype.forEach.call(field.querySelectorAll('input, select, textarea'), function (control) {
+                    control.disabled = !active;
+                });
+            });
+        }
+        roleSelect.addEventListener('change', updateRoleFields);
+        updateRoleFields();
+    }());
+</script>
 
 <?php if ($postRedirectUrl !== ''): ?>
     <script>
