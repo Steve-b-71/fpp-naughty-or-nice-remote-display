@@ -240,9 +240,9 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
     title_height = title_box[3] - title_box[1]
     caption_lines = wrap_caption(draw, caption, caption_font, max(1, width - 2 * margin))
     caption_height = max(1, len(caption_lines)) * (caption_size + 2)
-    bottom_padding = margin
+    bottom_padding = 2 * margin
     if frame_style == "candy-cane":
-        bottom_padding = max(bottom_padding, max(2, min(width, height) // 16))
+        bottom_padding = max(bottom_padding, max(2, min(width, height) // 16) + margin)
     text_height = title_height + margin // 2 + caption_height
     title_y = max(margin, height - bottom_padding - text_height)
 
