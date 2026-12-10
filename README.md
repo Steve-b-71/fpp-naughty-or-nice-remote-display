@@ -6,7 +6,7 @@ A local-only FPP plugin that captures a USB camera photo on demand, composes a N
 
 The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, and `fonts-dejavu-core`) are declared in `pluginInfo.json` for FPP to install.
 
-This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, the public repository is available for manual installation by an FPP administrator, who must also install its declared Debian package dependencies.
+This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, install it from its Git URL in the Plugin Manager. On FPP 10.5, the UI level had to be set to **Developer** to expose the Git URL installation option. Installing through the FPP Plugin Manager handles the dependencies declared in `pluginInfo.json`; if you clone the repository manually instead, install its Debian packages (`fswebcam`, `python3-pil`, and `fonts-dejavu-core`) yourself.
 
 ## FPP setup
 
@@ -28,7 +28,7 @@ The implementation was checked against the FPP 10.5 source contracts:
 - [`POST /api/command/{command}` accepts a JSON array](https://github.com/FalconChristmas/fpp/blob/10.5/src/commands/Commands.cpp#L1014-L1025), and FPP's [Image effect](https://github.com/FalconChristmas/fpp/blob/10.5/src/overlays/PixelOverlayEffects.cpp#L1623-L1785) accepts an absolute image path and a duration; it clears the image and disables a model that the effect auto-enabled.
 - [Frame Buffer (FB) Pixel Overlay models](https://github.com/FalconChristmas/fpp/blob/10.5/www/help/pixeloverlaymodels.php) are intended for video/image output and are separate from channel-range models.
 
-No physical FPP player, USB camera or HDMI matrix was available for hardware validation. Confirm the selected camera, frame-buffer mapping and show restoration on the target player before public use. If capture fails, check that `fswebcam` is installed, the selected `/dev/videoN` exists, and the FPP service user can read/write the camera.
+Initial user testing on FPP 10.5 confirmed that the plugin installs, captures a photo from a USB camera, and displays the composed image. Hardware configurations vary, so verify the selected camera, frame-buffer mapping and return to the running show on the target player before public use. If capture fails, check that `fswebcam` is installed, the selected `/dev/videoN` exists, and the FPP service user can read/write the camera.
 
 ## Development checks
 
