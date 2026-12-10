@@ -484,10 +484,12 @@ def run_job(job_path, log_path, data_directory):
 
         photos = []
         try:
-            write_status(directory, "starting", "Checking the camera and overlay model.")
+            write_status(directory, "starting", "Validating the capture settings.")
             settings = json.loads(job.read_text(encoding="utf-8"))
             duration = validate_settings(settings)
+            write_status(directory, "starting", "Stopping HDMI live view before using the camera.")
             stop_live_view()
+            write_status(directory, "starting", "Checking the camera and Frame Buffer model.")
             model = get_model(settings["model"])
             width, height = validate_framebuffer_model(model)
             verdict = choose_verdict(settings["verdictMode"])
@@ -497,13 +499,17 @@ def run_job(job_path, log_path, data_directory):
             composite = directory / f"overlay-{token}.png"
             photos.extend((photo, composite))
 
+            write_status(directory, "starting", "Capturing a photo from the camera.")
             capture_camera(settings["camera"], settings["resolution"], photo)
+            write_status(directory, "starting", "Composing the Naughty-or-Nice image.")
             compose_image(photo, composite, width, height, verdict, caption, settings["frameStyle"])
 
             # Recheck just before the command so we do not take over a model
             # that another FPP user enabled while the camera was capturing.
+            write_status(directory, "starting", "Rechecking the Frame Buffer model before display.")
             model = get_model(settings["model"])
             validate_framebuffer_model(model)
+            write_status(directory, "starting", "Starting the local timed image display.")
             start_fpp_image_effect(settings["model"], duration, composite)
             remote_error = None
             if settings.get("remoteEnabled", False):
@@ -536,6 +542,17 @@ def run_job(job_path, log_path, data_directory):
                 write_status(directory, "failed", str(error))
             except OSError:
                 logging.error("Could not save the operation failure status.")
+            return 1
+        except Exception as error:
+            logging.exception("Unexpected error during the Naughty or Nice operation.")
+            try:
+                write_status(
+                    directory,
+                    "failed",
+                    f"Unexpected {type(error).__name__}; check the plugin log for details.",
+                )
+            except OSError:
+                logging.exception("Could not save the unexpected operation failure status.")
             return 1
         finally:
             for path in photos:
