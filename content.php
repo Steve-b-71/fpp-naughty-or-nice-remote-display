@@ -259,21 +259,33 @@ function non_trigger_worker($settings, &$error)
 $errors = array();
 $notice = '';
 $pluginSettings = non_read_settings();
+$postRedirectUrl = '';
 $modelError = '';
 $models = non_get_models($modelError);
+
+$noticeMessages = array(
+    'saved' => 'Settings saved.',
+    'triggered' => 'Capture requested. The overlay will return to the show after its configured duration.',
+    'no-temporary-files' => 'There are no temporary files to clear.',
+    'cleared' => 'Temporary camera and overlay files were cleared.'
+);
+if (isset($_GET['nonNotice']) && is_string($_GET['nonNotice']) &&
+    isset($noticeMessages[$_GET['nonNotice']])) {
+    $notice = $noticeMessages[$_GET['nonNotice']];
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = isset($_POST['action']) ? $_POST['action'] : '';
     if ($action === 'clear') {
         $directory = non_data_directory();
         if (!is_dir($directory)) {
-            $notice = 'There are no temporary files to clear.';
+            $redirectNotice = 'no-temporary-files';
         } elseif (non_worker_busy($directory)) {
             $errors[] = 'Wait until the current display finishes before clearing temporary files.';
         } elseif (!non_clear_temporary_files($directory)) {
             $errors[] = 'One or more temporary files could not be removed.';
         } else {
-            $notice = 'Temporary camera and overlay files were cleared.';
+            $redirectNotice = 'cleared';
         }
     } elseif ($action === 'save' || $action === 'trigger') {
         $submitted = non_validate_settings($_POST, $errors);
@@ -284,11 +296,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $pluginSettings = $submitted;
                 if ($action === 'save') {
-                    $notice = 'Settings saved.';
+                    $redirectNotice = 'saved';
                 } else {
                     $triggerError = '';
                     if (non_trigger_worker($pluginSettings, $triggerError)) {
-                        $notice = 'Capture requested. The overlay will return to the show after its configured duration.';
+                        $redirectNotice = 'triggered';
                     } else {
                         $errors[] = $triggerError;
                     }
@@ -297,6 +309,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } else {
         $errors[] = 'Unknown plugin action.';
+    }
+
+    if (!$errors && isset($redirectNotice)) {
+        $postRedirectUrl = '/plugin.php?' . http_build_query(array(
+            'plugin' => NON_PLUGIN_NAME,
+            'page' => 'content.php',
+            'nonNotice' => $redirectNotice
+        ));
     }
 }
 
@@ -446,7 +466,7 @@ function non_selected($actual, $expected)
     <hr>
     <h3>Status</h3>
     <?php if ($workerBusy): ?>
-        <p><strong>A capture or timed display is in progress.</strong> Refresh this page to update the status.</p>
+        <p><strong>A capture or timed display is in progress.</strong> This page updates automatically.</p>
     <?php elseif (!empty($status['state'])): ?>
         <p><strong><?php echo non_h(ucfirst($status['state'])); ?>:</strong>
             <?php echo non_h(isset($status['message']) ? $status['message'] : ''); ?>
@@ -466,3 +486,15 @@ function non_selected($actual, $expected)
         This feature captures only when you press the button. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
+
+<?php if ($postRedirectUrl !== ''): ?>
+    <script>
+        window.location.replace(<?php echo json_encode($postRedirectUrl); ?>);
+    </script>
+<?php elseif ($workerBusy && $_SERVER['REQUEST_METHOD'] === 'GET'): ?>
+    <script>
+        window.setTimeout(function () {
+            window.location.reload();
+        }, 2000);
+    </script>
+<?php endif; ?>
