@@ -2,7 +2,7 @@
   "repoName": "fpp-naughty-or-nice",
   "name": "Naughty or Nice",
   "author": "Steve B-71",
-  "description": "Locally captures a USB-camera photo and displays a Naughty-or-Nice overlay using an FPP Frame Buffer model. Photos are deleted after display; camera operators are responsible for public-area notices and local laws.",
+  "description": "Locally captures a USB-camera photo on demand or from an optional Raspberry Pi GPIO button and displays a Naughty-or-Nice overlay using an FPP Frame Buffer model. Photos are deleted after display; camera operators are responsible for public-area notices and local laws.",
   "homeURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice",
   "srcURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice.git",
   "bugURL": "https://github.com/Steve-b-71/fpp-naughty-or-nice/issues",
@@ -29,7 +29,8 @@
     "packages": [
       "fswebcam",
       "python3-pil",
-      "fonts-dejavu-core"
+      "fonts-dejavu-core",
+      "python3-gpiozero"
     ]
   },
   "privacy": {
@@ -54,7 +55,11 @@
     "systemChanges": [
       {
         "kind": "download",
-        "what": "Installs fswebcam, Pillow, and DejaVu fonts from Debian packages"
+        "what": "Installs fswebcam, Pillow, DejaVu fonts, and GPIO Zero from Debian packages"
+      },
+      {
+        "kind": "service",
+        "what": "Installs and enables a systemd service to monitor the optional Raspberry Pi GPIO button"
       }
     ],
     "closedCode": false,

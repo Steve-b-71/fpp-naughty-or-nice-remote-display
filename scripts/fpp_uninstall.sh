@@ -6,6 +6,11 @@ set -e
 PLUGIN_NAME="fpp-naughty-or-nice"
 PLUGIN_DATA_DIR="${MEDIADIR}/plugindata/${PLUGIN_NAME}"
 PLUGIN_SETTINGS="${MEDIADIR}/config/plugin.${PLUGIN_NAME}"
+GPIO_SERVICE="${PLUGIN_NAME}-gpio.service"
+
+systemctl disable --now "${GPIO_SERVICE}" 2>/dev/null || true
+rm -f -- "/etc/systemd/system/${GPIO_SERVICE}"
+systemctl daemon-reload
 
 if [ -d "${PLUGIN_DATA_DIR}" ]; then
     rm -rf -- "${PLUGIN_DATA_DIR}"

@@ -33,10 +33,23 @@ CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
 VERDICT_MODES = {"random", "naughty", "nice"}
 FRAME_STYLES = {"classic", "candy-cane", "minimal", "none"}
+GPIO_PINS = {0, *range(2, 28)}
 
 
 class PluginError(Exception):
     """A user-actionable plugin operation failure."""
+
+
+def validate_gpio_pin(pin):
+    if isinstance(pin, bool):
+        raise ValueError("Choose a supported Raspberry Pi BCM GPIO pin.")
+    if isinstance(pin, str) and pin.isdigit():
+        pin = int(pin)
+    if not isinstance(pin, int):
+        raise ValueError("Choose a supported Raspberry Pi BCM GPIO pin.")
+    if pin not in GPIO_PINS:
+        raise ValueError("Choose a supported Raspberry Pi BCM GPIO pin.")
+    return pin
 
 
 def current_time():
@@ -76,6 +89,10 @@ def validate_settings(settings):
             raise PluginError("Enter captions of 1 to 100 characters for both verdicts.")
     if settings.get("frameStyle") not in FRAME_STYLES:
         raise PluginError("Choose a supported frame style.")
+    try:
+        validate_gpio_pin(settings.get("gpioPin", 0))
+    except ValueError as error:
+        raise PluginError(str(error))
     return duration
 
 

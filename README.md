@@ -1,25 +1,27 @@
 # FPP Naughty or Nice
 
-A local-only FPP plugin that captures a USB camera photo on demand, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
+A local-only FPP plugin that captures a USB camera photo on demand or from an optional Raspberry Pi GPIO button, composes a Naughty-or-Nice frame, and shows it through a configured Frame Buffer (FB) Pixel Overlay model. The default display time is 10 seconds. It uses FPP's timed Image overlay effect; it does not stop or restart the playlist. Camera photos and composites are deleted after FPP loads the image.
 
 ## Compatibility and installation
 
-The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, and `fonts-dejavu-core`) are declared in `pluginInfo.json` for FPP to install.
+The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, and `python3-gpiozero`) are declared in `pluginInfo.json` for FPP to install.
 
-This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, install it from its Git URL in the Plugin Manager. On FPP 10.5, the UI level had to be set to **Developer** to expose the Git URL installation option. Installing through the FPP Plugin Manager handles the dependencies declared in `pluginInfo.json`; if you clone the repository manually instead, install its Debian packages (`fswebcam`, `python3-pil`, and `fonts-dejavu-core`) yourself.
+This repository is public, so an FPP player can clone it without a private GitHub token. The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a public GitHub repository does not automatically add a plugin to that list. To make this plugin appear in the Plugin Manager, submit it to the FPP data maintainers and have its repository added to the catalog. Until it is listed, install it from its Git URL in the Plugin Manager. On FPP 10.5, the UI level had to be set to **Developer** to expose the Git URL installation option. Installing through the FPP Plugin Manager handles the dependencies declared in `pluginInfo.json`; if you clone the repository manually instead, install its Debian packages (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, and `python3-gpiozero`) yourself.
 
 ## FPP setup
 
 1. Connect a USB camera and confirm FPP can access its `/dev/videoN` device as the FPP service user. The plugin does not change device permissions or install a camera service.
 2. In FPP's **Pixel Overlay Models**, add and test a **Frame Buffer Model (FB)** sized for the intended display and configured for the correct HDMI/frame-buffer output. The plugin only uses an existing FB model; it does not rewrite FPP's model or display configuration.
 3. Keep that model **disabled** when not in use and dedicate it to this plugin. The plugin refuses active models so it does not take over another overlay.
-4. Open **Naughty or Nice** in the plugin's FPP menu, select the camera and FB model, configure the verdict, captions, frame and duration, then save and trigger a capture.
+4. Open **Naughty or Nice** in the plugin's FPP menu, select the camera and FB model, configure the verdict, captions, frame and duration, then save and trigger a capture. To use a Raspberry Pi button, choose a BCM GPIO pin in **GPIO photo trigger** and save.
+
+The optional GPIO trigger uses Raspberry Pi **BCM GPIO numbering**, an internal pull-up, and triggers when the selected pin is connected to ground. Wire a momentary button between the selected GPIO pin and a ground pin; never connect a GPIO pin to 5V. Avoid pins already used by other hardware. The plugin installs a systemd monitor service; it watches the saved pin selection and is inactive when **Disabled** is selected. Manual capture remains available regardless of GPIO configuration.
 
 The image is sent to FPP's documented `Overlay Model Effect` command as an `Image` effect with a bounded duration. FPP clears and disables the model when that interval ends, returning the display to the current show. Temporary files are held under `plugindata/fpp-naughty-or-nice/` with private permissions; use **Clear temporary files** to remove leftovers from an interrupted process.
 
 ### Camera privacy
 
-Capture is initiated only by the **Take photo and display** button. Photos and composites remain on the player through the timed display interval, then are removed. The plugin sends no images or settings off-device. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws. Anyone who can access the FPP web interface can trigger a capture; FPP has no password by default.
+Capture is initiated only by the **Take photo and display** button or an explicitly configured GPIO button press. Photos and composites remain on the player through the timed display interval, then are removed. The plugin sends no images or settings off-device. If a camera can see a public area, the operator is responsible for applicable notices, consent and local camera laws. Anyone who can access the FPP web interface can trigger a capture; FPP has no password by default.
 
 ## Display/camera behavior and validation
 

@@ -42,6 +42,39 @@ class WorkerValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(worker.PluginError, "1 to 60 seconds"):
             worker.validate_settings(settings)
 
+    def test_gpio_pin_defaults_to_disabled_and_accepts_bcm_pin(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "random",
+            "duration": 10,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+        }
+        self.assertEqual(worker.validate_settings(settings), 10)
+        settings["gpioPin"] = 17
+        self.assertEqual(worker.validate_settings(settings), 10)
+
+    def test_settings_reject_reserved_or_invalid_gpio_pin(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "random",
+            "duration": 10,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+            "gpioPin": 1,
+        }
+        with self.assertRaisesRegex(worker.PluginError, "supported Raspberry Pi BCM GPIO pin"):
+            worker.validate_settings(settings)
+        settings["gpioPin"] = []
+        with self.assertRaisesRegex(worker.PluginError, "supported Raspberry Pi BCM GPIO pin"):
+            worker.validate_settings(settings)
+
     def test_effect_arguments_use_fpp_timed_image_effect(self):
         args = worker.build_effect_arguments("Photo Matrix", 10, "/media/plugindata/photo.png")
         self.assertEqual(args, [

@@ -9,7 +9,8 @@ const NON_DEFAULTS = array(
     'duration' => 10,
     'naughtyCaption' => 'The elves are watching!',
     'niceCaption' => 'Santa says keep it up!',
-    'frameStyle' => 'classic'
+    'frameStyle' => 'classic',
+    'gpioPin' => 0
 );
 
 function non_h($value)
@@ -59,7 +60,8 @@ function non_validate_settings($input, &$errors)
         'duration' => non_post_string($input, 'duration'),
         'naughtyCaption' => non_clean_text(isset($input['naughtyCaption']) ? $input['naughtyCaption'] : '', 100),
         'niceCaption' => non_clean_text(isset($input['niceCaption']) ? $input['niceCaption'] : '', 100),
-        'frameStyle' => non_post_string($input, 'frameStyle')
+        'frameStyle' => non_post_string($input, 'frameStyle'),
+        'gpioPin' => non_post_string($input, 'gpioPin')
     );
 
     if (!preg_match('#^/dev/video[0-9]+$#', $settings['camera'])) {
@@ -87,6 +89,12 @@ function non_validate_settings($input, &$errors)
     }
     if (!in_array($settings['frameStyle'], array('classic', 'candy-cane', 'minimal', 'none'), true)) {
         $errors[] = 'Choose a supported frame style.';
+    }
+    $gpioPins = array('0', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27');
+    if (!in_array($settings['gpioPin'], $gpioPins, true)) {
+        $errors[] = 'Choose a supported Raspberry Pi BCM GPIO pin.';
+    } else {
+        $settings['gpioPin'] = (int)$settings['gpioPin'];
     }
 
     return $settings;
@@ -135,6 +143,41 @@ function non_write_status($directory, $status)
     }
     if (!rename($temporary, $path)) {
         @unlink($temporary);
+        return false;
+    }
+    return true;
+}
+
+function non_write_gpio_settings($settings, &$error)
+{
+    $directory = non_data_directory();
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+        $error = 'Could not create the private plugin data directory.';
+        return false;
+    }
+    if (!@chmod($directory, 0700)) {
+        $error = 'Could not secure the private plugin data directory.';
+        return false;
+    }
+    try {
+        $temporary = $directory . '/gpio-settings.json.tmp.' . bin2hex(random_bytes(4));
+    } catch (Exception $exception) {
+        $error = 'Could not create a secure GPIO settings file.';
+        return false;
+    }
+
+    $payload = json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $previousUmask = umask(0077);
+    $written = $payload !== false && file_put_contents($temporary, $payload, LOCK_EX) !== false;
+    umask($previousUmask);
+    if (!$written || !chmod($temporary, 0600)) {
+        @unlink($temporary);
+        $error = 'Could not save GPIO trigger settings.';
+        return false;
+    }
+    if (!rename($temporary, $directory . '/gpio-settings.json')) {
+        @unlink($temporary);
+        $error = 'Could not activate GPIO trigger settings.';
         return false;
     }
     return true;
@@ -293,6 +336,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $encoded = json_encode($submitted, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if ($encoded === false || !WriteSettingToFile('Settings', $encoded, NON_PLUGIN_NAME)) {
                 $errors[] = 'FPP could not save the plugin settings.';
+            } elseif (!non_write_gpio_settings($submitted, $gpioSettingsError)) {
+                $errors[] = $gpioSettingsError;
             } else {
                 $pluginSettings = $submitted;
                 if ($action === 'save') {
@@ -359,6 +404,18 @@ function non_selected($actual, $expected)
     <form method="post" class="form-horizontal">
         <fieldset>
             <legend>Camera and output</legend>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="gpioPin">GPIO photo trigger</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="gpioPin" name="gpioPin">
+                        <option value="0"<?php echo non_selected((string)$pluginSettings['gpioPin'], '0'); ?>>Disabled</option>
+                        <?php foreach (array(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27) as $gpioPin): ?>
+                            <option value="<?php echo $gpioPin; ?>"<?php echo non_selected((string)$pluginSettings['gpioPin'], (string)$gpioPin); ?>>BCM GPIO <?php echo $gpioPin; ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <p class="help-block">Optional Raspberry Pi BCM pin. Wire a momentary button between the selected GPIO and ground; the internal pull-up is enabled. Avoid pins already used by other hardware.</p>
+                </div>
+            </div>
             <div class="form-group">
                 <label class="col-sm-3 control-label" for="camera">USB camera</label>
                 <div class="col-sm-9">
@@ -483,7 +540,7 @@ function non_selected($actual, $expected)
     </form>
 
     <div class="alert alert-info" role="note">
-        This feature captures only when you press the button. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
+        The plugin captures only when you press the on-screen button or an enabled GPIO button. Photos and composites are held temporarily on the player and deleted when the timed display finishes. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
 
