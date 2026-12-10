@@ -240,19 +240,27 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
     title_height = title_box[3] - title_box[1]
     caption_lines = wrap_caption(draw, caption, caption_font, max(1, width - 2 * margin))
     caption_height = max(1, len(caption_lines)) * (caption_size + 2)
-    panel_height = min(height, title_height + caption_height + 2 * margin)
-    panel_top = max(0, height - panel_height)
-    draw.rectangle((0, panel_top, width, height), fill=(0, 0, 0, 178))
+    bottom_padding = margin
+    if frame_style == "candy-cane":
+        bottom_padding = max(bottom_padding, max(2, min(width, height) // 16))
+    text_height = title_height + margin // 2 + caption_height
+    title_y = max(margin, height - bottom_padding - text_height)
 
     title_color = (235, 65, 65, 255) if verdict == "Naughty" else (70, 235, 125, 255)
-    title_x = max(0, (width - title_width) // 2)
-    title_y = panel_top + margin
+    title_x = max(margin, (width - title_width) // 2)
     draw.text((title_x, title_y), title, font=title_font, fill=title_color, stroke_width=1, stroke_fill=(0, 0, 0, 230))
     y = min(height, title_y + title_height + margin // 2)
     for line in caption_lines:
         box = draw.textbbox((0, 0), line, font=caption_font)
         line_width = box[2] - box[0]
-        draw.text((max(0, (width - line_width) // 2), y), line, font=caption_font, fill=(255, 255, 255, 255))
+        draw.text(
+            (max(margin, (width - line_width) // 2), y),
+            line,
+            font=caption_font,
+            fill=(255, 255, 255, 255),
+            stroke_width=1,
+            stroke_fill=(0, 0, 0, 220),
+        )
         y += caption_size + 2
 
     image.convert("RGB").save(destination, format="PNG", optimize=True)
