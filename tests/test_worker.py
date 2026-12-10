@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 WORKER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "worker.py"
@@ -171,6 +171,66 @@ class WorkerValidationTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(events, ["stop", "capture"])
+
+    def test_stopping_live_view_reports_whether_it_was_active(self):
+        responses = []
+        for body in (b'{"active":true}', b'{"ok":true}'):
+            response = MagicMock()
+            response.read.return_value = body
+            response.__enter__.return_value = response
+            responses.append(response)
+
+        with patch.object(worker, "urlopen", side_effect=responses) as urlopen:
+            was_active = worker.stop_live_view()
+
+        self.assertTrue(was_active)
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(urlopen.call_args_list[0].args[0].full_url, "http://127.0.0.1:8765/status")
+        self.assertEqual(urlopen.call_args_list[1].args[0].full_url, "http://127.0.0.1:8765/stop")
+
+    def test_photo_restores_live_view_only_when_it_was_previously_active(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "nice",
+            "duration": 1,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+        }
+        fake_fcntl = SimpleNamespace(
+            LOCK_EX=1,
+            LOCK_NB=2,
+            LOCK_UN=4,
+            flock=lambda *_args: None,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory) / "job-0123456789abcdef.json"
+            job.write_text(json.dumps(settings), encoding="utf-8")
+            events = []
+            with patch.object(worker, "fcntl", fake_fcntl), patch.object(
+                worker, "configure_logging"
+            ), patch.object(worker, "write_status"), patch.object(
+                worker, "stop_live_view", return_value=True
+            ), patch.object(
+                worker, "get_model", return_value={"Type": "FB", "width": 64, "height": 32, "isActive": 0}
+            ), patch.object(
+                worker, "capture_camera", side_effect=lambda *_args: events.append("capture")
+            ), patch.object(worker, "compose_image"), patch.object(
+                worker, "start_fpp_image_effect", side_effect=lambda *_args: events.append("display")
+            ), patch.object(worker, "restore_live_view", side_effect=lambda *_args: events.append("restore")), patch.object(
+                worker.time, "sleep"
+            ):
+                result = worker.run_job(
+                    str(job),
+                    str(Path(directory) / "plugin.log"),
+                    directory,
+                )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(events, ["capture", "display", "restore"])
 
     def test_remote_delivery_failure_does_not_skip_local_display(self):
         settings = {

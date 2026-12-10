@@ -188,6 +188,24 @@ def get_model(model_name):
 
 
 def stop_live_view():
+    was_active = False
+    status_request = Request(
+        f"{LIVE_VIEW_CONTROL_URL}/status",
+        headers={"Accept": "application/json"},
+    )
+    try:
+        with urlopen(status_request, timeout=5) as response:
+            status = json.loads(response.read().decode("utf-8"))
+    except URLError as error:
+        if isinstance(error.reason, ConnectionRefusedError):
+            return False
+        raise PluginError(f"Could not check the live camera view: {error}.")
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise PluginError(f"The live-view service returned an invalid status: {error}.")
+    if not isinstance(status, dict) or not isinstance(status.get("active"), bool):
+        raise PluginError("The live-view service returned an invalid status.")
+    was_active = status["active"]
+
     request = Request(
         f"{LIVE_VIEW_CONTROL_URL}/stop",
         data=b"{}",
@@ -201,12 +219,39 @@ def stop_live_view():
         raise PluginError(f"Could not stop the live camera view (HTTP {error.code}).")
     except URLError as error:
         if isinstance(error.reason, ConnectionRefusedError):
-            return
+            return False
         raise PluginError(f"Could not contact the live-view service: {error}.")
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise PluginError(f"The live-view service returned an invalid response: {error}.")
     if not isinstance(result, dict) or not result.get("ok"):
         message = result.get("message", "The live-view service rejected the stop request.") if isinstance(result, dict) else "The live-view service returned an invalid response."
+        raise PluginError(message)
+    return was_active
+
+
+def restore_live_view(settings):
+    payload = json.dumps({
+        "camera": settings["camera"],
+        "resolution": settings["resolution"],
+        "model": settings["model"],
+    }).encode("utf-8")
+    request = Request(
+        f"{LIVE_VIEW_CONTROL_URL}/resume",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        raise PluginError(f"Could not restore the live camera view (HTTP {error.code}).") from error
+    except URLError as error:
+        raise PluginError(f"Could not contact the live-view service to restore the camera: {error}.") from error
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise PluginError(f"The live-view service returned an invalid resume response: {error}.") from error
+    if not isinstance(result, dict) or not result.get("ok"):
+        message = result.get("message", "The live-view service rejected the resume request.") if isinstance(result, dict) else "The live-view service returned an invalid response."
         raise PluginError(message)
 
 
@@ -488,7 +533,7 @@ def run_job(job_path, log_path, data_directory):
             settings = json.loads(job.read_text(encoding="utf-8"))
             duration = validate_settings(settings)
             write_status(directory, "starting", "Stopping HDMI live view before using the camera.")
-            stop_live_view()
+            live_view_was_active = stop_live_view()
             write_status(directory, "starting", "Checking the camera and Frame Buffer model.")
             model = get_model(settings["model"])
             width, height = validate_framebuffer_model(model)
@@ -523,17 +568,32 @@ def run_job(job_path, log_path, data_directory):
             write_status(directory, "displaying", "The timed FPP overlay is running.", verdict)
             logging.info("Started %s image overlay on model %s for %s seconds.", verdict, settings["model"], duration)
             time.sleep(duration + 0.5)
-            if remote_error:
+            restore_error = None
+            if live_view_was_active:
+                write_status(directory, "restoring", "The photo display ended; restoring HDMI live view.", verdict)
+                try:
+                    restore_live_view(settings)
+                except PluginError as error:
+                    restore_error = str(error)
+                    logging.error("Could not restore HDMI live view after photo display: %s", error)
+            if remote_error or restore_error:
+                details = []
+                if remote_error:
+                    details.append(f"remote delivery failed: {remote_error}")
+                if restore_error:
+                    details.append(f"HDMI live view could not be restored: {restore_error}")
                 write_status(
                     directory,
                     "partial",
-                    f"The photo displayed locally, but the second FPP did not confirm delivery: {remote_error}",
+                    "The local photo was displayed, but " + "; ".join(details) + ".",
                     verdict,
                 )
                 return 1
             complete_message = "The overlay interval ended; FPP returned the model to its disabled state."
             if settings.get("remoteEnabled", False):
                 complete_message += " The second FPP also received the photo."
+            if live_view_was_active:
+                complete_message += " HDMI live view is being restored."
             write_status(directory, "complete", complete_message, verdict)
             return 0
         except (PluginError, OSError, ValueError, json.JSONDecodeError, URLError, subprocess.SubprocessError) as error:

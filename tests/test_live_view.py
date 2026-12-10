@@ -78,6 +78,38 @@ class LiveViewValidationTests(unittest.TestCase):
     def test_live_view_starts_inactive(self):
         self.assertFalse(live_view.LiveView(Path("unused")).status()["active"])
 
+    def test_resume_after_capture_schedules_live_view_restart(self):
+        service = live_view.LiveView(Path("unused"))
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "HDMI Live View",
+        }
+        with patch.object(live_view.threading, "Thread") as thread:
+            result = service.resume_after_capture(settings)
+
+        self.assertEqual(result, {"active": False, "restoring": True})
+        thread.assert_called_once()
+        self.assertIs(thread.call_args.kwargs["target"], service._resume_after_capture)
+        thread.return_value.start.assert_called_once()
+
+    def test_resume_waits_for_capture_lock_then_restarts_live_view(self):
+        service = live_view.LiveView(Path("unused"))
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "HDMI Live View",
+        }
+        worker_lock = object()
+
+        with patch.object(live_view, "acquire_lock", return_value=worker_lock), patch.object(
+            service, "start"
+        ) as start, patch.object(live_view, "release_lock") as release:
+            service._resume_after_capture(settings)
+
+        start.assert_called_once_with(settings, capture_worker_lock_held=True)
+        release.assert_called_once_with(worker_lock)
+
     def test_server_uses_http_handler_and_live_view_instance(self):
         server = live_view.create_server(Path("unused"), port=0)
         try:

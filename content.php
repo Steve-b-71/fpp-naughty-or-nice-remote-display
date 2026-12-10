@@ -761,7 +761,7 @@ function non_selected($actual, $expected)
 
     <?php if (!empty($liveViewStatus['active']) && !$workerBusy && $liveViewError === ''): ?>
         <div class="well">
-            <p><strong>Live camera view is being sent to the configured FPP HDMI output.</strong> It continues until stopped. A photo request stops live view first.</p>
+            <p><strong>Live camera view is being sent to the configured FPP HDMI output.</strong> It continues until stopped. A photo request pauses live view and restores it after the timed photo display.</p>
         </div>
     <?php endif; ?>
 
@@ -789,7 +789,7 @@ function non_selected($actual, $expected)
     <?php endif; ?>
 
     <div class="alert alert-info" role="note">
-        The Camera station captures only when you press the on-screen button or an enabled GPIO button. HDMI live view runs until stopped; a photo request stops it first. Live frames are sent to the selected local Frame Buffer model and are not saved. When remote delivery is enabled, the final composed image is sent to the configured FPP receiver and its temporary copy is deleted after display. If the camera covers a public area, provide any notices or consent required by local law.
+        The Camera station captures only when you press the on-screen button or an enabled GPIO button. HDMI live view runs until stopped; a photo request pauses and then restores it if it was active. Otherwise, FPP returns to the normal show after the timed photo display. Live frames are sent to the selected local Frame Buffer model and are not saved. When remote delivery is enabled, the final composed image is sent to the configured FPP receiver and its temporary copy is deleted after display. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
 

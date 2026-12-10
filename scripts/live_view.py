@@ -188,12 +188,14 @@ class LiveView:
                 "error": self._capture_error,
             }
 
-    def start(self, settings):
+    def start(self, settings, capture_worker_lock_held=False):
         camera, width, height, model = validate_stream_settings(settings)
         resolution = settings["resolution"]
-        worker_lock = acquire_lock(self.data_directory / "worker.lock")
-        if worker_lock is None:
-            raise LiveViewError("A photo capture or display is already in progress.", 409)
+        worker_lock = None
+        if not capture_worker_lock_held:
+            worker_lock = acquire_lock(self.data_directory / "worker.lock")
+            if worker_lock is None:
+                raise LiveViewError("A photo capture or display is already in progress.", 409)
 
         try:
             with self._lock:
@@ -288,6 +290,36 @@ class LiveView:
                     if capture is not None:
                         capture.release()
                     release_lock(camera_lock)
+        finally:
+            release_lock(worker_lock)
+
+    def resume_after_capture(self, settings):
+        validate_stream_settings(settings)
+        thread = threading.Thread(
+            target=self._resume_after_capture,
+            args=(settings,),
+            name="live-view-resume",
+            daemon=True,
+        )
+        thread.start()
+        return {"active": False, "restoring": True}
+
+    def _resume_after_capture(self, settings):
+        worker_lock = None
+        deadline = time.monotonic() + 30
+        try:
+            while time.monotonic() < deadline:
+                worker_lock = acquire_lock(self.data_directory / "worker.lock")
+                if worker_lock is not None:
+                    break
+                time.sleep(0.1)
+            if worker_lock is None:
+                raise LiveViewError("Timed out waiting for photo display to finish before restoring live view.", 504)
+            self.start(settings, capture_worker_lock_held=True)
+            logging.info("Restored HDMI live view after the photo display.")
+        except Exception as error:
+            self._capture_error = str(error)
+            logging.exception("Could not restore HDMI live view after photo display.")
         finally:
             release_lock(worker_lock)
 
@@ -406,18 +438,21 @@ class LiveViewHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "Not found."})
 
     def do_POST(self):
-        if self.path not in ("/start", "/stop"):
+        if self.path not in ("/start", "/stop", "/resume"):
             self._send_json(404, {"ok": False, "message": "Not found."})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > 4096:
                 raise ValueError("Invalid request body size.")
-            if self.path == "/start":
+            if self.path in ("/start", "/resume"):
                 if length == 0:
                     raise ValueError("Live-view settings are missing.")
                 settings = json.loads(self.rfile.read(length).decode("utf-8"))
-                result = self.server.live_view.start(settings)
+                if self.path == "/resume":
+                    result = self.server.live_view.resume_after_capture(settings)
+                else:
+                    result = self.server.live_view.start(settings)
             else:
                 result = self.server.live_view.stop()
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
