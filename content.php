@@ -14,6 +14,7 @@ const NON_DEFAULTS = array(
     'frameStyle' => 'classic',
     'autoStartLiveView' => false,
     'gpioPin' => 0,
+    'liveViewGpioPin' => 0,
     'remoteEnabled' => false,
     'remoteUrl' => '',
     'sharedSecret' => '',
@@ -81,6 +82,7 @@ function non_validate_settings($input, &$errors)
         'frameStyle' => non_post_string($input, 'frameStyle'),
         'autoStartLiveView' => non_post_string($input, 'autoStartLiveView') === '1',
         'gpioPin' => non_post_string($input, 'gpioPin'),
+        'liveViewGpioPin' => non_post_string($input, 'liveViewGpioPin'),
         'role' => non_post_string($input, 'role'),
         'remoteEnabled' => non_post_string($input, 'remoteEnabled') === '1',
         'remoteUrl' => non_post_string($input, 'remoteUrl'),
@@ -126,6 +128,19 @@ function non_validate_settings($input, &$errors)
     } else {
         $settings['gpioPin'] = (int)$settings['gpioPin'];
     }
+    if (!in_array($settings['liveViewGpioPin'], $gpioPins, true)) {
+        $errors[] = 'Choose a supported Raspberry Pi BCM GPIO pin for live view.';
+    } else {
+        $settings['liveViewGpioPin'] = (int)$settings['liveViewGpioPin'];
+    }
+    if ($settings['role'] === 'sender') {
+        if ($settings['liveViewGpioPin'] !== 0 && $settings['liveViewGpioPin'] === $settings['gpioPin']) {
+            $errors[] = 'Choose different GPIO pins for photo capture and live view.';
+        }
+        if ($settings['liveViewGpioPin'] !== 0 && $settings['model'] === '') {
+            $errors[] = 'Select the dedicated sender Frame Buffer model before enabling the live-view GPIO button.';
+        }
+    }
     if ($settings['role'] === 'receiver') {
         $settings['remoteEnabled'] = false;
         $settings['remoteUrl'] = '';
@@ -141,6 +156,7 @@ function non_validate_settings($input, &$errors)
             $errors[] = 'Select the dedicated receiver Frame Buffer model.';
         }
         $settings['gpioPin'] = 0;
+        $settings['liveViewGpioPin'] = 0;
     }
     if ($settings['remoteEnabled']) {
         $remoteUrl = $settings['remoteUrl'];
@@ -230,6 +246,7 @@ function non_write_gpio_settings($settings, &$error)
 
     if (isset($settings['role']) && $settings['role'] === 'receiver') {
         $settings['gpioPin'] = 0;
+        $settings['liveViewGpioPin'] = 0;
     }
     $payload = json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $previousUmask = umask(0077);
@@ -656,6 +673,18 @@ function non_selected($actual, $expected)
                         <?php endforeach; ?>
                     </select>
                     <p class="help-block">Optional Raspberry Pi BCM pin. Wire a momentary button between the selected GPIO and ground; the internal pull-up is enabled. Avoid pins already used by other hardware.</p>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="col-sm-3 control-label" for="liveViewGpioPin">GPIO live-view toggle</label>
+                <div class="col-sm-9">
+                    <select class="form-control" id="liveViewGpioPin" name="liveViewGpioPin">
+                        <option value="0"<?php echo non_selected((string)$pluginSettings['liveViewGpioPin'], '0'); ?>>Disabled</option>
+                        <?php foreach (array(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27) as $gpioPin): ?>
+                            <option value="<?php echo $gpioPin; ?>"<?php echo non_selected((string)$pluginSettings['liveViewGpioPin'], (string)$gpioPin); ?>>BCM GPIO <?php echo $gpioPin; ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <p class="help-block">Optional momentary button between this BCM pin and ground. Each press starts or stops live view. Use a different pin from the photo trigger.</p>
                 </div>
             </div>
             <div class="form-group">
