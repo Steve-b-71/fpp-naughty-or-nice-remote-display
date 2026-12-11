@@ -36,7 +36,7 @@ MAX_MODEL_PIXELS = 2_000_000
 MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
 CAMERA_PATTERN = re.compile(r"^/dev/video[0-9]+$")
 RESOLUTIONS = {"320x240", "640x480", "1280x720"}
-VERDICT_MODES = {"random", "nice60", "naughty", "nice"}
+VERDICT_MODES = {"random", "nice60", "naughty", "nice", "none"}
 FRAME_STYLES = {"classic", "candy-cane", "holly", "snowflakes", "minimal", "none"}
 GPIO_PINS = {0, *range(2, 28)}
 
@@ -112,7 +112,7 @@ def validate_settings(settings):
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9 _.-]{1,64}", model) or ".." in model:
         raise PluginError("Select a valid Frame Buffer overlay model.")
     if settings.get("verdictMode") not in VERDICT_MODES:
-        raise PluginError("Choose Random, 60% Nice / 40% Naughty, Always Naughty, or Always Nice.")
+        raise PluginError("Choose Random, 60% Nice / 40% Naughty, Always Naughty, Always Nice, or No Verdict.")
     try:
         duration = int(settings.get("duration"))
     except (TypeError, ValueError):
@@ -151,7 +151,9 @@ def choose_verdict(mode):
         return "Naughty"
     if mode == "nice":
         return "Nice"
-    raise PluginError("Choose Random, 60% Nice / 40% Naughty, Always Naughty, or Always Nice.")
+    if mode == "none":
+        return None
+    raise PluginError("Choose Random, 60% Nice / 40% Naughty, Always Naughty, Always Nice, or No Verdict.")
 
 
 def validate_framebuffer_model(model):
@@ -496,6 +498,10 @@ def compose_image(source, destination, width, height, verdict, caption, frame_st
             draw_snowflake(draw, edge, center_y, radius)
             draw_snowflake(draw, width - edge, center_y, radius)
 
+    if verdict is None:
+        image.convert("RGB").save(destination, format="PNG", optimize=True)
+        return
+
     title = verdict.upper()
     title_size = max(4, min(48, height // 10, width // max(5, len(title))))
     title_font = load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", title_size)
@@ -666,7 +672,7 @@ def run_job(job_path, log_path, data_directory):
             model = get_model(settings["model"])
             width, height = validate_framebuffer_model(model)
             verdict = choose_verdict(settings["verdictMode"])
-            caption = settings["naughtyCaption"] if verdict == "Naughty" else settings["niceCaption"]
+            caption = settings["naughtyCaption"] if verdict == "Naughty" else settings["niceCaption"] if verdict else None
             token = secrets.token_hex(8)
             photo = directory / f"capture-{token}.jpg"
             composite = directory / f"overlay-{token}.png"
@@ -694,7 +700,7 @@ def run_job(job_path, log_path, data_directory):
                     remote_error = str(error)
                     logging.error("Remote photo delivery failed: %s", error)
             write_status(directory, "displaying", "The timed FPP overlay is running.", verdict)
-            logging.info("Started %s image overlay on model %s for %s seconds.", verdict, settings["model"], duration)
+            logging.info("Started %s image overlay on model %s for %s seconds.", verdict or "photo", settings["model"], duration)
             time.sleep(duration + 0.5)
             restore_error = None
             if live_view_was_active:
