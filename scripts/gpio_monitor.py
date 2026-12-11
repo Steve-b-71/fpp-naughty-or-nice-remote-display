@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch an optional Raspberry Pi button and submit capture jobs."""
+"""Watch optional Raspberry Pi buttons for capture and live view."""
 
 import argparse
 import json
@@ -10,9 +10,15 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import threading
 import time
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
-from worker import validate_gpio_pin
+from worker import LIVE_VIEW_CONTROL_URL, validate_gpio_pin
+
+
+live_view_lock = threading.Lock()
 
 
 def configure_logging(log_path):
@@ -34,10 +40,43 @@ def read_settings(path):
     if not isinstance(settings, dict):
         raise ValueError("GPIO trigger settings are invalid.")
     try:
-        validate_gpio_pin(settings.get("gpioPin", 0))
+        photo_pin = validate_gpio_pin(settings.get("gpioPin", 0))
+        live_view_pin = validate_gpio_pin(settings.get("liveViewGpioPin", 0))
+        if photo_pin and photo_pin == live_view_pin:
+            raise ValueError("Choose different GPIO pins for photo capture and live view.")
     except ValueError as error:
         raise ValueError(f"GPIO trigger settings are invalid: {error}")
     return settings
+
+
+def toggle_live_view(settings):
+    if not live_view_lock.acquire(blocking=False):
+        return
+    try:
+        with urlopen(LIVE_VIEW_CONTROL_URL + "/status", timeout=5) as response:
+            status = json.load(response)
+        if not isinstance(status, dict) or not isinstance(status.get("active"), bool):
+            raise ValueError("The live-view service returned an invalid status.")
+        action = "stop" if status["active"] else "start"
+        payload = (
+            {key: settings.get(key) for key in ("camera", "resolution", "model")}
+            if action == "start" else {}
+        )
+        request = Request(
+            LIVE_VIEW_CONTROL_URL + "/" + action,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=12) as response:
+            result = json.load(response)
+        if not isinstance(result, dict) or not result.get("ok"):
+            raise ValueError("The live-view service rejected the request.")
+        logging.info("GPIO button requested live-view %s.", action)
+    except (OSError, URLError, ValueError, UnicodeDecodeError) as error:
+        logging.error("Could not toggle live view: %s", error)
+    finally:
+        live_view_lock.release()
 
 
 def queue_capture(settings, worker_path, log_path, data_directory):
@@ -69,31 +108,37 @@ def monitor(settings_path, worker_path, log_path, data_directory):
         raise RuntimeError("GPIO support is unavailable; install the python3-gpiozero package.") from error
 
     os.umask(0o077)
-    button = None
+    buttons = []
     settings_signature = None
     while True:
         try:
             settings = read_settings(settings_path)
             signature = json.dumps(settings, sort_keys=True) if settings is not None else None
             if signature != settings_signature:
-                if button is not None:
+                for button in buttons:
                     button.close()
-                    button = None
-                settings_signature = signature
+                buttons = []
                 pin = validate_gpio_pin(settings.get("gpioPin", 0)) if settings is not None else 0
                 if pin:
                     button = Button(pin, pull_up=True, bounce_time=0.1)
+                    buttons.append(button)
                     button.when_pressed = lambda current=settings: queue_capture(
                         current, worker_path, log_path, data_directory
                     )
-                    logging.info("Watching BCM GPIO %s for a button press.", pin)
-                elif settings is not None:
-                    logging.info("GPIO photo trigger is disabled.")
+                    logging.info("Watching BCM GPIO %s for photo capture.", pin)
+                pin = validate_gpio_pin(settings.get("liveViewGpioPin", 0)) if settings is not None else 0
+                if pin:
+                    button = Button(pin, pull_up=True, bounce_time=0.1)
+                    buttons.append(button)
+                    button.when_pressed = lambda current=settings: toggle_live_view(current)
+                    logging.info("Watching BCM GPIO %s for live-view toggling.", pin)
+                settings_signature = signature
         except (OSError, RuntimeError, ValueError) as error:
             logging.error("%s", error)
-            if button is not None:
+            for button in buttons:
                 button.close()
-                button = None
+            buttons = []
+            settings_signature = None
         time.sleep(1)
 
 

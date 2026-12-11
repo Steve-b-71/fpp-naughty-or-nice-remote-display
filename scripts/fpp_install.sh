@@ -65,4 +65,5 @@ systemctl daemon-reload
 systemctl enable --now "${PLUGIN_NAME}-gpio.service"
 systemctl enable --now "${PLUGIN_NAME}-live-view.service"
 systemctl enable --now "${PLUGIN_NAME}-remote-receiver.service"
+systemctl restart "${PLUGIN_NAME}-gpio.service"
 systemctl restart "${PLUGIN_NAME}-live-view.service"
