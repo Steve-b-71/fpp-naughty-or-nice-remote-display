@@ -44,6 +44,8 @@ class WorkerValidationTests(unittest.TestCase):
         self.assertEqual(worker.validate_settings(settings), 10)
         settings["verdictMode"] = "nice60"
         self.assertEqual(worker.validate_settings(settings), 10)
+        settings["verdictMode"] = "none"
+        self.assertEqual(worker.validate_settings(settings), 10)
         settings["duration"] = 61
         with self.assertRaisesRegex(worker.PluginError, "1 to 60 seconds"):
             worker.validate_settings(settings)
@@ -131,11 +133,69 @@ class WorkerValidationTests(unittest.TestCase):
     def test_verdict_mode_can_be_deterministic(self):
         self.assertEqual(worker.choose_verdict("naughty"), "Naughty")
         self.assertEqual(worker.choose_verdict("nice"), "Nice")
+        self.assertIsNone(worker.choose_verdict("none"))
 
     def test_weighted_verdict_mode_uses_a_sixty_percent_nice_threshold(self):
         with patch.object(worker.random, "random", side_effect=(0.5999, 0.6)):
             self.assertEqual(worker.choose_verdict("nice60"), "Nice")
             self.assertEqual(worker.choose_verdict("nice60"), "Naughty")
+
+    def test_no_verdict_renders_without_text_and_preserves_frame(self):
+        try:
+            from PIL import Image, ImageChops
+        except ImportError:
+            self.skipTest("Pillow is not installed.")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.png"
+            output = Path(directory) / "output.png"
+            Image.new("RGB", (160, 90), (25, 30, 35)).save(source)
+            for frame in ("none", "classic"):
+                with self.subTest(frame=frame):
+                    worker.compose_image(source, output, 160, 90, None, "A caption", frame)
+                    with Image.open(source) as original, Image.open(output) as result:
+                        difference = ImageChops.difference(original, result)
+                        if frame == "none":
+                            self.assertIsNone(difference.getbbox())
+                        else:
+                            self.assertIsNotNone(difference.getbbox())
+                            self.assertIsNone(difference.crop((10, 10, 150, 80)).getbbox())
+
+    def test_no_verdict_job_captures_and_displays_photo(self):
+        settings = {
+            "camera": "/dev/video0",
+            "resolution": "640x480",
+            "model": "Photo Matrix",
+            "verdictMode": "none",
+            "duration": 1,
+            "naughtyCaption": "The elves are watching!",
+            "niceCaption": "Santa says keep it up!",
+            "frameStyle": "classic",
+            "remoteEnabled": True,
+            "remoteUrl": "http://192.168.1.20",
+            "sharedSecret": "a" * 32,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory) / "job-0123456789abcdef.json"
+            job.write_text(json.dumps(settings), encoding="utf-8")
+            with patch.object(worker, "configure_logging"), patch.object(
+                worker, "write_status"
+            ) as status, patch.object(worker, "stop_live_view", return_value=False), patch.object(
+                worker, "get_model", return_value={"Type": "FB", "width": 64, "height": 32, "isActive": 0}
+            ), patch.object(worker, "capture_camera") as capture, patch.object(
+                worker, "compose_image"
+            ) as compose, patch.object(worker, "start_fpp_image_effect") as display, patch.object(
+                worker, "send_remote_image"
+            ) as send, patch.object(worker.time, "sleep"):
+                result = worker.run_job(str(job), str(Path(directory) / "plugin.log"), directory)
+
+        self.assertEqual(result, 0)
+        capture.assert_called_once()
+        self.assertEqual(compose.call_args.args[4:], (None, None, "classic"))
+        display.assert_called_once()
+        send.assert_called_once()
+        self.assertEqual(display.call_args.args[2], send.call_args.args[1])
+        self.assertIsNone(status.call_args.args[3])
 
     def test_christmas_frame_styles_are_valid_and_add_decoration(self):
         settings = {
