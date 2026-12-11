@@ -467,16 +467,20 @@ class LiveView:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            logging.warning("Discarding invalid interrupted live-view state: %s", error)
+            state = None
+        except OSError as error:
             raise LiveViewError(f"Could not read the interrupted live-view state: {error}.", 500) from error
         model = state.get("model") if isinstance(state, dict) else None
         if not isinstance(model, str) or not MODEL_PATTERN.fullmatch(model) or ".." in model:
-            raise LiveViewError("The interrupted live-view state contains an invalid model name.", 500)
-        disable_model(model)
+            logging.warning("Interrupted live-view state has no valid model; it cannot be disabled.")
+        else:
+            disable_model(model)
         try:
             state_path.unlink()
         except OSError as error:
-            raise LiveViewError(f"The HDMI model was disabled, but live-view recovery state could not be removed: {error}.", 500) from error
+            raise LiveViewError(f"Live-view recovery state could not be removed: {error}.", 500) from error
 
 
 class LiveViewHandler(BaseHTTPRequestHandler):

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -185,6 +186,69 @@ class LiveViewValidationTests(unittest.TestCase):
 
             self.assertEqual(status["error"], "FPP unavailable.")
             self.assertTrue(state_path.exists())
+
+    def test_invalid_recovery_state_is_removed_without_disabling_a_model(self):
+        for contents in (b"", b'{"model":', b"\xff", b'{"model": "../invalid"}', b"null"):
+            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as directory:
+                state_path = Path(directory) / live_view.STREAM_STATE_NAME
+                state_path.write_bytes(contents)
+                service = live_view.LiveView(Path(directory))
+                with patch.object(live_view, "disable_model") as disable:
+                    status = service.status()
+
+                self.assertEqual(status["error"], "")
+                self.assertFalse(state_path.exists())
+                disable.assert_not_called()
+
+    def test_invalid_recovery_state_removal_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / live_view.STREAM_STATE_NAME
+            state_path.write_text("", encoding="utf-8")
+            service = live_view.LiveView(Path(directory))
+            with patch.object(Path, "unlink", side_effect=PermissionError("denied")):
+                status = service.status()
+
+            self.assertIn("recovery state could not be removed", status["error"])
+            self.assertTrue(state_path.exists())
+
+    def test_invalid_recovery_state_does_not_override_active_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / live_view.STREAM_STATE_NAME).write_text("", encoding="utf-8")
+            service = live_view.LiveView(Path(directory))
+            settings = {"camera": "/dev/video0", "resolution": "640x480", "model": "HDMI"}
+            with patch.object(live_view, "acquire_lock", return_value=object()), patch.object(
+                live_view, "release_lock"
+            ), patch.object(
+                live_view, "fpp_model_request", return_value={"Type": "FB", "isActive": 1}
+            ), patch.object(live_view, "disable_model") as disable:
+                service._start_on_boot(settings)
+
+            self.assertIn("dedicated disabled", service.status()["error"])
+            disable.assert_not_called()
+
+    def test_boot_start_continues_after_empty_recovery_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / live_view.STREAM_STATE_NAME
+            state_path.write_text("", encoding="utf-8")
+            service = live_view.LiveView(Path(directory))
+            settings = {"camera": "/dev/video0", "resolution": "640x480", "model": "HDMI"}
+            cv2 = MagicMock()
+            cv2.VideoCapture.return_value.isOpened.return_value = True
+            with patch.dict(sys.modules, {"cv2": cv2}), patch.object(
+                live_view, "acquire_lock", return_value=object()
+            ), patch.object(live_view, "release_lock"), patch.object(
+                live_view, "fpp_model_request", return_value={"Type": "FB", "isActive": 0}
+            ), patch.object(live_view, "disable_model") as disable, patch.object(
+                Path, "exists", return_value=True
+            ), patch.object(live_view.os, "access", return_value=True), patch.object(
+                service, "_capture_frames", side_effect=lambda cv2, capture, stop, first, model: first.set()
+            ):
+                service._start_on_boot(settings)
+
+            self.assertTrue(service.status()["active"])
+            self.assertEqual(service.status()["error"], "")
+            self.assertFalse(state_path.exists())
+            disable.assert_not_called()
 
     def test_frame_persists_recovery_state_before_enabling_model(self):
         service = live_view.LiveView(Path("unused"))
