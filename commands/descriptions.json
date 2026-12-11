@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Naughty or Nice - Take Photo",
+    "script": "take_photo.sh",
+    "args": []
+  },
+  {
+    "name": "Naughty or Nice - Start Live View",
+    "script": "start_live_view.sh",
+    "args": []
+  },
+  {
+    "name": "Naughty or Nice - Stop Live View",
+    "script": "stop_live_view.sh",
+    "args": []
+  }
+]
