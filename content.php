@@ -845,9 +845,9 @@ function non_selected($actual, $expected)
 
         <div class="form-group">
             <div class="col-sm-offset-3 col-sm-9">
-                <button class="btn btn-default" type="submit" name="action" value="save">Save settings</button>
+                <button class="btn btn-info" type="submit" name="action" value="save">Save settings</button>
                 <?php if ($pluginSettings['role'] === 'sender'): ?>
-                <button class="btn btn-primary" type="submit" name="action" value="trigger"<?php echo $workerBusy ? ' disabled' : ''; ?>>Take photo and display</button>
+                <button class="btn btn-info" type="submit" name="action" value="trigger"<?php echo $workerBusy ? ' disabled' : ''; ?>>Take photo and display</button>
                 <?php endif; ?>
                 <?php if ($pluginSettings['role'] === 'sender' || !empty($liveViewStatus['active'])): ?>
                 <button class="btn btn-info" type="submit" name="action" value="<?php echo !empty($liveViewStatus['active']) ? 'live_stop' : 'live_start'; ?>"<?php echo ($workerBusy || ($liveViewError !== '' && empty($liveViewStatus['active']))) ? ' disabled' : ''; ?>>
