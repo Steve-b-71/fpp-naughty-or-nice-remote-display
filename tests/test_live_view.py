@@ -3,8 +3,11 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 LIVE_VIEW_PATH = Path(__file__).resolve().parents[1] / "scripts" / "live_view.py"
@@ -160,6 +163,71 @@ class LiveViewValidationTests(unittest.TestCase):
         try:
             self.assertIs(server.RequestHandlerClass, live_view.LiveViewHandler)
             self.assertIsInstance(server.live_view, live_view.LiveView)
+        finally:
+            server.server_close()
+
+    def test_command_requests_return_before_work_and_run_in_order(self):
+        started = threading.Event()
+        release = threading.Event()
+        stopped = threading.Event()
+        actions = []
+        service = MagicMock()
+
+        def start(settings):
+            actions.append(("start", settings))
+            started.set()
+            release.wait(5)
+
+        def stop():
+            actions.append(("stop", None))
+            stopped.set()
+
+        service.start.side_effect = start
+        service.stop.side_effect = stop
+        server = live_view.LiveViewServer(("127.0.0.1", 0), live_view.LiveViewHandler, service)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        settings = {"camera": "/dev/video0", "resolution": "640x480", "model": "HDMI"}
+
+        def post(path, payload):
+            request = Request(
+                f"http://127.0.0.1:{server.server_port}{path}",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request, timeout=2) as response:
+                return json.load(response)
+
+        try:
+            self.assertTrue(post("/command/start", settings)["queued"])
+            self.assertTrue(started.wait(2))
+            self.assertTrue(post("/command/stop", {})["queued"])
+            self.assertFalse(stopped.is_set())
+            release.set()
+            self.assertTrue(stopped.wait(2))
+            self.assertEqual(actions, [("start", settings), ("stop", None)])
+            with self.assertRaises(HTTPError) as error:
+                post("/command/start", {})
+            self.assertEqual(error.exception.code, 400)
+        finally:
+            release.set()
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+
+    def test_queued_command_failure_does_not_block_following_commands(self):
+        stopped = threading.Event()
+        service = MagicMock()
+        service.start.side_effect = RuntimeError("failed")
+        service.stop.side_effect = stopped.set
+        server = live_view.LiveViewServer(("127.0.0.1", 0), live_view.LiveViewHandler, service)
+        try:
+            with self.assertLogs(level="ERROR") as logs:
+                server.commands.put(("start", {}))
+                server.commands.put(("stop", None))
+                self.assertTrue(stopped.wait(2))
+            self.assertIn("Queued live-view start command failed", logs.output[0])
         finally:
             server.server_close()
 

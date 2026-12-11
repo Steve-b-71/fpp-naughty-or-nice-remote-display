@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import os
 from pathlib import Path
+import queue
 import re
 import signal
 import threading
@@ -502,21 +503,28 @@ class LiveViewHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "Not found."})
 
     def do_POST(self):
-        if self.path not in ("/start", "/stop", "/resume"):
+        if self.path not in ("/start", "/stop", "/resume", "/command/start", "/command/stop"):
             self._send_json(404, {"ok": False, "message": "Not found."})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > 4096:
                 raise ValueError("Invalid request body size.")
-            if self.path in ("/start", "/resume"):
+            if self.path in ("/start", "/resume", "/command/start"):
                 if length == 0:
                     raise ValueError("Live-view settings are missing.")
                 settings = json.loads(self.rfile.read(length).decode("utf-8"))
-                if self.path == "/resume":
+                if self.path == "/command/start":
+                    validate_stream_settings(settings)
+                    self.server.commands.put(("start", settings))
+                    result = {"queued": True}
+                elif self.path == "/resume":
                     result = self.server.live_view.resume_after_capture(settings)
                 else:
                     result = self.server.live_view.start(settings)
+            elif self.path == "/command/stop":
+                self.server.commands.put(("stop", None))
+                result = {"queued": True}
             else:
                 result = self.server.live_view.stop()
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
@@ -542,6 +550,26 @@ class LiveViewServer(ThreadingHTTPServer):
     def __init__(self, address, handler, live_view):
         self.live_view = live_view
         super().__init__(address, handler)
+        self.commands = queue.Queue()
+        threading.Thread(target=self._run_commands, name="live-view-commands", daemon=True).start()
+
+    def _run_commands(self):
+        while True:
+            command = self.commands.get()
+            if command is None:
+                return
+            action, settings = command
+            try:
+                if action == "start":
+                    self.live_view.start(settings)
+                else:
+                    self.live_view.stop()
+            except Exception:
+                logging.exception("Queued live-view %s command failed.", action)
+
+    def server_close(self):
+        self.commands.put(None)
+        super().server_close()
 
 
 def create_server(data_directory, port=PORT):

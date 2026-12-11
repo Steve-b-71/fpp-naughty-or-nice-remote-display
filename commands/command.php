@@ -11,7 +11,7 @@ $action = $argv[1] ?? '';
 $pluginSettings = non_read_settings();
 $error = '';
 if ($action === 'stop_live_view') {
-    $success = non_live_view_control('stop', array(), $error);
+    $success = non_live_view_control('stop', array(), $error, true);
 } elseif ($action === 'take_photo') {
     $success = non_trigger_worker($pluginSettings, $error);
 } elseif ($action === 'start_live_view') {
@@ -19,7 +19,7 @@ if ($action === 'stop_live_view') {
         $success = false;
         $error = 'HDMI live view is available only in the Camera station role.';
     } else {
-        $success = non_live_view_control('start', $pluginSettings, $error);
+        $success = non_live_view_control('start', $pluginSettings, $error, true);
     }
 } else {
     $success = false;
@@ -30,4 +30,4 @@ if (!$success) {
     fwrite(STDERR, $error . PHP_EOL);
     exit(1);
 }
-echo ($action === 'take_photo' ? 'Capture request queued.' : 'Live-view request completed.') . PHP_EOL;
+echo ($action === 'take_photo' ? 'Capture request queued.' : 'Live-view request queued.') . PHP_EOL;
