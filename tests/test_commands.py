@@ -105,13 +105,15 @@ class CommandTests(unittest.TestCase):
     def test_live_view_uses_saved_settings_and_stop_works_for_receiver(self):
         result = self.run_command("start_live_view.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(CommandHandler.requests, [("/start", {
+        self.assertIn("queued", result.stdout)
+        self.assertEqual(CommandHandler.requests, [("/command/start", {
             "camera": "/dev/video2", "resolution": "800x600", "model": "Photo FB",
         })])
         self.settings["role"] = "receiver"
         result = self.run_command("stop_live_view.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(CommandHandler.requests[-1], ("/stop", {}))
+        self.assertIn("queued", result.stdout)
+        self.assertEqual(CommandHandler.requests[-1], ("/command/stop", {}))
 
     def test_receiver_cannot_capture_or_start_live_view(self):
         self.settings["role"] = "receiver"

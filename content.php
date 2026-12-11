@@ -361,7 +361,7 @@ function non_live_view_status(&$error)
     return $status;
 }
 
-function non_live_view_control($action, $settings, &$error)
+function non_live_view_control($action, $settings, &$error, $queued = false)
 {
     $payload = $action === 'start'
         ? json_encode(array(
@@ -383,7 +383,8 @@ function non_live_view_control($action, $settings, &$error)
             'ignore_errors' => true
         )
     ));
-    $response = @file_get_contents(NON_LIVE_VIEW_URL . '/' . rawurlencode($action), false, $context);
+    $path = $queued ? '/command/' : '/';
+    $response = @file_get_contents(NON_LIVE_VIEW_URL . $path . rawurlencode($action), false, $context);
     $result = $response === false ? null : json_decode($response, true);
     if (!is_array($result) || empty($result['ok'])) {
         $error = is_array($result) && isset($result['message'])
