@@ -42,7 +42,7 @@ class RemoteDisplayError(Exception):
         self.status = status
 
 
-def load_settings(settings_path):
+def load_settings(settings_path, default_port=PORT):
     try:
         settings = json.loads(Path(settings_path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -52,6 +52,7 @@ def load_settings(settings_path):
     secret = settings.get("receiverSecret")
     model = settings.get("receiverModel")
     duration = settings.get("duration", 10)
+    port = settings.get("receiverPort", default_port)
     if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", secret):
         raise RemoteDisplayError("The receiver shared secret is not configured.", 503)
     if not isinstance(model, str) or not MODEL_PATTERN.fullmatch(model) or ".." in model:
@@ -65,7 +66,14 @@ def load_settings(settings_path):
     duration = int(duration)
     if not 1 <= duration <= MAX_DURATION_SECONDS:
         raise RemoteDisplayError("The receiver display duration must be from 1 to 60 seconds.", 503)
-    return secret, model, duration
+    if (
+        isinstance(port, bool)
+        or not isinstance(port, (int, str))
+        or (isinstance(port, str) and not re.fullmatch(r"[0-9]{1,5}", port))
+        or not 1 <= int(port) <= 65535
+    ):
+        raise RemoteDisplayError("The receiver port must be from 1 to 65535.", 503)
+    return secret, model, duration, int(port)
 
 
 def verify_request(secret, timestamp, nonce, signature, duration, body, now=None):
@@ -220,7 +228,7 @@ class Receiver:
                 raise RemoteDisplayError("Could not save receiver replay-protection data.", 503) from error
 
     def display(self, headers, body):
-        secret, model_name, duration = load_settings(self.settings_path)
+        secret, model_name, duration, _port = load_settings(self.settings_path)
         verify_request(
             secret,
             headers.get("X-NON-Timestamp"),
@@ -371,12 +379,12 @@ def create_server(settings_path, data_directory, host="127.0.0.1", port=PORT):
     )
 
 
-def receiver_is_configured(settings_path):
+def listener_address(settings_path, host, default_port):
     try:
-        load_settings(settings_path)
+        _secret, _model, _duration, port = load_settings(settings_path, default_port)
     except RemoteDisplayError:
-        return False
-    return True
+        return "127.0.0.1", default_port
+    return host, port
 
 
 def settings_signature(settings_path):
@@ -415,30 +423,28 @@ def main(argv=None):
     except RemoteDisplayError as error:
         logging.error("%s", error)
         return 1
-    is_enabled = receiver_is_configured(arguments.settings)
-    host = arguments.host if is_enabled else "127.0.0.1"
-    server = create_server(arguments.settings, data_directory, host=host, port=arguments.port)
+    host, port = listener_address(arguments.settings, arguments.host, arguments.port)
+    server = create_server(arguments.settings, data_directory, host=host, port=port)
     server_thread = threading.Thread(target=server.serve_forever, name="remote-receiver-http", daemon=True)
     server_thread.start()
     signature = settings_signature(arguments.settings)
-    logging.info("Photo receiver listening on %s:%s.", host, arguments.port)
+    logging.info("Photo receiver listening on %s:%s.", host, port)
     try:
         while True:
             time.sleep(1)
             current_signature = settings_signature(arguments.settings)
             if current_signature != signature:
-                new_enabled = receiver_is_configured(arguments.settings)
-                new_host = arguments.host if new_enabled else "127.0.0.1"
-                if new_host != host:
+                new_host, new_port = listener_address(arguments.settings, arguments.host, arguments.port)
+                if (new_host, new_port) != (host, port):
                     server.shutdown()
                     server_thread.join(timeout=5)
                     server.server_close()
-                    host = new_host
+                    host, port = new_host, new_port
                     server = create_server(
                         arguments.settings,
                         data_directory,
                         host=host,
-                        port=arguments.port,
+                        port=port,
                     )
                     server_thread = threading.Thread(
                         target=server.serve_forever,
@@ -446,7 +452,7 @@ def main(argv=None):
                         daemon=True,
                     )
                     server_thread.start()
-                    logging.info("Photo receiver listening on %s:%s.", host, arguments.port)
+                    logging.info("Photo receiver listening on %s:%s.", host, port)
                 signature = current_signature
     except KeyboardInterrupt:
         pass
