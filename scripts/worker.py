@@ -76,6 +76,12 @@ def remote_display_url(value):
     return f"http://{formatted_host}:{port or 8766}/display"
 
 
+def remote_display_urls(value):
+    if not isinstance(value, str):
+        raise PluginError("Enter the second FPP's HTTP address.")
+    return [remote_display_url(address.strip()) for address in value.split(",")]
+
+
 def validate_gpio_pin(pin):
     if isinstance(pin, bool):
         raise ValueError("Choose a supported Raspberry Pi BCM GPIO pin.")
@@ -136,7 +142,7 @@ def validate_settings(settings):
         raise PluginError("Photo capture is disabled in the Projector display role.")
     if settings.get("remoteEnabled", False):
         secret = settings.get("sharedSecret")
-        remote_display_url(settings.get("remoteUrl"))
+        remote_display_urls(settings.get("remoteUrl"))
         if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", secret):
             raise PluginError("Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.")
     return duration
@@ -587,7 +593,18 @@ def send_remote_image(settings, image_path, duration):
     if not image or len(image) > MAX_REMOTE_IMAGE_BYTES:
         raise PluginError("The composed image is empty or too large to send to the second FPP.")
 
-    url = remote_display_url(settings["remoteUrl"])
+    urls = remote_display_urls(settings["remoteUrl"])
+    failures = []
+    for url in urls:
+        try:
+            send_remote_request(settings, image, duration, url)
+        except PluginError as error:
+            failures.append(f"{url}: {error}")
+    if failures:
+        raise PluginError("; ".join(failures))
+
+
+def send_remote_request(settings, image, duration, url):
     timestamp = str(int(time.time()))
     nonce = secrets.token_hex(16)
     signed_data = (
@@ -692,10 +709,10 @@ def run_job(job_path, log_path, data_directory):
             start_fpp_image_effect(settings["model"], duration, composite)
             remote_error = None
             if settings.get("remoteEnabled", False):
-                write_status(directory, "sending", "The local display is running; sending the photo to the second FPP.", verdict)
+                write_status(directory, "sending", "The local display is running; sending the photo to the configured receivers.", verdict)
                 try:
                     send_remote_image(settings, composite, duration)
-                    logging.info("Delivered the composed image to the second FPP.")
+                    logging.info("Delivered the composed image to the configured receivers.")
                 except PluginError as error:
                     remote_error = str(error)
                     logging.error("Remote photo delivery failed: %s", error)
@@ -725,7 +742,7 @@ def run_job(job_path, log_path, data_directory):
                 return 1
             complete_message = "The overlay interval ended; FPP returned the model to its disabled state."
             if settings.get("remoteEnabled", False):
-                complete_message += " The second FPP also received the photo."
+                complete_message += " The configured receivers also received the photo."
             if live_view_was_active:
                 complete_message += " HDMI live view is being restored."
             write_status(directory, "complete", complete_message, verdict)
