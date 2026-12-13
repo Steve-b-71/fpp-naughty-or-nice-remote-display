@@ -107,7 +107,7 @@ class RemoteReceiverTests(unittest.TestCase):
     def test_receiver_displays_a_valid_signed_photo_on_its_configured_model(self):
         secret = "s" * 32
         body = b"valid-png-is-mocked-in-this-unit-test"
-        headers = self.signed_headers(secret, body)
+        headers = self.signed_headers(secret, body, duration="5")
         with tempfile.TemporaryDirectory() as directory:
             data_directory = Path(directory)
             settings_path = data_directory / "receiver-settings.json"
@@ -116,6 +116,7 @@ class RemoteReceiverTests(unittest.TestCase):
                     "role": "receiver",
                     "receiverSecret": secret,
                     "receiverModel": "Projector HDMI",
+                    "duration": 10,
                 }),
                 encoding="utf-8",
             )
@@ -142,6 +143,21 @@ class RemoteReceiverTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(receiver_module.RemoteDisplayError, "already displaying"):
                 receiver.display(next_headers, body)
+
+    def test_receiver_uses_default_duration_for_older_settings(self):
+        secret = "s" * 32
+        body = b"valid-png-is-mocked-in-this-unit-test"
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = Path(directory) / "receiver-settings.json"
+            settings_path.write_text(
+                json.dumps({
+                    "role": "receiver",
+                    "receiverSecret": secret,
+                    "receiverModel": "Projector HDMI",
+                }),
+                encoding="utf-8",
+            )
+            self.assertEqual(receiver_module.load_settings(settings_path), (secret, "Projector HDMI", 10))
 
     def test_receiver_rejects_replayed_photo_request(self):
         secret = "s" * 32

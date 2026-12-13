@@ -279,7 +279,8 @@ function non_write_receiver_settings($settings, &$error)
     $receiverSettings = array(
         'role' => $settings['role'],
         'receiverSecret' => $settings['role'] === 'receiver' ? $settings['sharedSecret'] : '',
-        'receiverModel' => $settings['role'] === 'receiver' ? $settings['receiverModel'] : ''
+        'receiverModel' => $settings['role'] === 'receiver' ? $settings['receiverModel'] : '',
+        'duration' => $settings['duration']
     );
     try {
         $temporary = $directory . '/receiver-settings.json.tmp.' . bin2hex(random_bytes(4));
@@ -839,7 +840,14 @@ function non_selected($actual, $expected)
                         <input class="form-control" id="duration" name="duration" type="number" min="1" max="60" required value="<?php echo non_h($pluginSettings['duration']); ?>">
                         <span class="input-group-addon">seconds</span>
                     </div>
-                    <p class="help-block">FPP's timed Image effect clears and disables the model after this interval. Maximum 60 seconds.</p>
+                    <p class="help-block">
+                        <?php if ($pluginSettings['role'] === 'receiver'): ?>
+                            Received photos are displayed on this FPP for this interval. Maximum 60 seconds.
+                        <?php else: ?>
+                            The sender displays photos for this interval; a receiver uses its own saved duration. Maximum 60 seconds.
+                        <?php endif; ?>
+                        FPP's timed Image effect clears and disables the model after the interval.
+                    </p>
                 </div>
             </div>
         </fieldset>

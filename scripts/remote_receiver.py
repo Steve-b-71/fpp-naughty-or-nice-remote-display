@@ -51,11 +51,21 @@ def load_settings(settings_path):
         raise RemoteDisplayError("This FPP is not configured as a photo receiver.", 503)
     secret = settings.get("receiverSecret")
     model = settings.get("receiverModel")
+    duration = settings.get("duration", 10)
     if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", secret):
         raise RemoteDisplayError("The receiver shared secret is not configured.", 503)
     if not isinstance(model, str) or not MODEL_PATTERN.fullmatch(model) or ".." in model:
         raise RemoteDisplayError("The receiver Frame Buffer model is not configured.", 503)
-    return secret, model
+    if (
+        isinstance(duration, bool)
+        or not isinstance(duration, (int, str))
+        or (isinstance(duration, str) and not re.fullmatch(r"[0-9]{1,2}", duration))
+    ):
+        raise RemoteDisplayError("The receiver display duration is not configured.", 503)
+    duration = int(duration)
+    if not 1 <= duration <= MAX_DURATION_SECONDS:
+        raise RemoteDisplayError("The receiver display duration must be from 1 to 60 seconds.", 503)
+    return secret, model, duration
 
 
 def verify_request(secret, timestamp, nonce, signature, duration, body, now=None):
@@ -210,7 +220,7 @@ class Receiver:
                 raise RemoteDisplayError("Could not save receiver replay-protection data.", 503) from error
 
     def display(self, headers, body):
-        secret, model_name = load_settings(self.settings_path)
+        secret, model_name, duration = load_settings(self.settings_path)
         verify_request(
             secret,
             headers.get("X-NON-Timestamp"),
@@ -221,10 +231,10 @@ class Receiver:
         )
         self._remember_nonce(headers["X-NON-Nonce"])
         try:
-            duration = int(headers.get("X-NON-Duration", ""))
+            request_duration = int(headers.get("X-NON-Duration", ""))
         except (TypeError, ValueError) as error:
             raise RemoteDisplayError("The photo display duration is invalid.") from error
-        if not 1 <= duration <= MAX_DURATION_SECONDS:
+        if not 1 <= request_duration <= MAX_DURATION_SECONDS:
             raise RemoteDisplayError("The photo display duration must be from 1 to 60 seconds.")
 
         state_path = self.data_directory / STATE_NAME
