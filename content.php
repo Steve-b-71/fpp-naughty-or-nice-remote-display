@@ -159,16 +159,19 @@ function non_validate_settings($input, &$errors)
         $settings['liveViewGpioPin'] = 0;
     }
     if ($settings['remoteEnabled']) {
-        $remoteUrl = $settings['remoteUrl'];
-        $parts = is_string($remoteUrl) ? parse_url($remoteUrl) : false;
-        if ($parts === false || !isset($parts['scheme'], $parts['host']) ||
-            strtolower($parts['scheme']) !== 'http' ||
-            isset($parts['user']) || isset($parts['pass']) ||
-            substr($remoteUrl, -1) === ':' ||
-            (isset($parts['path']) && !in_array($parts['path'], array('', '/'), true)) ||
-            isset($parts['query']) || isset($parts['fragment']) ||
-            (isset($parts['port']) && ($parts['port'] < 1 || $parts['port'] > 65535))) {
-            $errors[] = 'Enter a second FPP address such as http://192.168.1.20:8766.';
+        foreach (explode(',', $settings['remoteUrl']) as $address) {
+            $remoteUrl = trim($address);
+            $parts = parse_url($remoteUrl);
+            if ($parts === false || !isset($parts['scheme'], $parts['host']) ||
+                strtolower($parts['scheme']) !== 'http' ||
+                isset($parts['user']) || isset($parts['pass']) ||
+                substr($remoteUrl, -1) === ':' ||
+                (isset($parts['path']) && !in_array($parts['path'], array('', '/'), true)) ||
+                isset($parts['query']) || isset($parts['fragment']) ||
+                (isset($parts['port']) && ($parts['port'] < 1 || $parts['port'] > 65535))) {
+                $errors[] = 'Enter valid receiver HTTP addresses, separated by commas.';
+                break;
+            }
         }
         if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/', $settings['sharedSecret'])) {
             $errors[] = 'Use a 32–128 character shared secret containing only letters, numbers, hyphens, or underscores.';
@@ -779,10 +782,10 @@ function non_selected($actual, $expected)
                 </div>
             </div>
             <div class="form-group" data-role-field="sender"<?php echo $pluginSettings['role'] !== 'sender' ? ' hidden' : ''; ?>>
-                <label class="col-sm-3 control-label" for="remoteUrl">Display (Receiver) address</label>
+                <label class="col-sm-3 control-label" for="remoteUrl">Display (Receiver) addresses</label>
                 <div class="col-sm-9">
-                    <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766"<?php echo $pluginSettings['role'] !== 'sender' ? ' disabled' : ''; ?>>
-                    <p class="help-block">Enter the Display (Receiver)'s HTTP address. TCP port 8766 must be reachable over your trusted LAN.</p>
+                    <input class="form-control" id="remoteUrl" name="remoteUrl" type="text" maxlength="4096" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766, http://192.168.1.21:8766"<?php echo $pluginSettings['role'] !== 'sender' ? ' disabled' : ''; ?>>
+                    <p class="help-block">Enter one or more Display (Receiver) HTTP addresses, separated by commas. TCP port 8766 must be reachable over your trusted LAN.</p>
                 </div>
             </div>
             <div class="form-group">
@@ -901,7 +904,7 @@ function non_selected($actual, $expected)
     <?php endif; ?>
 
     <div class="alert alert-info" role="note">
-        The Camera station captures only when you press the on-screen button, an enabled GPIO button, or run the FPP photo command. HDMI live view runs until stopped; a photo request pauses and then restores it if it was active. Otherwise, FPP returns to the normal show after the timed photo display. Live frames are sent to the selected local Frame Buffer model and are not saved. When remote delivery is enabled, the final composed image is sent to the configured FPP receiver and its temporary copy is deleted after display. If the camera covers a public area, provide any notices or consent required by local law.
+        The Camera station captures only when you press the on-screen button, an enabled GPIO button, or run the FPP photo command. HDMI live view runs until stopped; a photo request pauses and then restores it if it was active. Otherwise, FPP returns to the normal show after the timed photo display. Live frames are sent to the selected local Frame Buffer model and are not saved. When remote delivery is enabled, the final composed image is sent to the configured FPP receivers and each temporary copy is deleted after display. If the camera covers a public area, provide any notices or consent required by local law.
     </div>
 </div>
 

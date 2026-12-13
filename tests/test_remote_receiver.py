@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
+from urllib.error import URLError
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -90,6 +91,61 @@ class RemoteReceiverTests(unittest.TestCase):
             request.get_header("X-non-duration"),
             body,
         )
+
+    def test_sender_signs_and_delivers_to_each_receiver(self):
+        body = b"final-composed-png"
+        response = MagicMock()
+        response.read.return_value = b'{"ok": true}'
+        response.__enter__.return_value = response
+        opener = MagicMock()
+        opener.open.return_value = response
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "photo.png"
+            image_path.write_bytes(body)
+            with patch.object(worker_module, "build_opener", return_value=opener):
+                worker_module.send_remote_image(
+                    {"remoteUrl": "http://192.168.1.20, http://192.168.1.21:9000", "sharedSecret": "s" * 32},
+                    image_path,
+                    10,
+                )
+
+        requests = [call.args[0] for call in opener.open.call_args_list]
+        self.assertEqual(
+            [request.full_url for request in requests],
+            ["http://192.168.1.20:8766/display", "http://192.168.1.21:9000/display"],
+        )
+        self.assertNotEqual(requests[0].get_header("X-non-nonce"), requests[1].get_header("X-non-nonce"))
+        for request in requests:
+            receiver_module.verify_request(
+                "s" * 32,
+                request.get_header("X-non-timestamp"),
+                request.get_header("X-non-nonce"),
+                request.get_header("X-non-signature"),
+                request.get_header("X-non-duration"),
+                body,
+            )
+
+    def test_sender_attempts_other_receivers_after_failure(self):
+        response = MagicMock()
+        response.read.return_value = b'{"ok": true}'
+        response.__enter__.return_value = response
+        opener = MagicMock()
+        opener.open.side_effect = [URLError("unavailable"), response, URLError("unavailable")]
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "photo.png"
+            image_path.write_bytes(b"photo")
+            with patch.object(worker_module, "build_opener", return_value=opener):
+                with self.assertRaises(worker_module.PluginError) as raised:
+                    worker_module.send_remote_image(
+                        {"remoteUrl": "http://one, http://two, http://three", "sharedSecret": "s" * 32},
+                        image_path,
+                        10,
+                    )
+
+        self.assertEqual(opener.open.call_count, 3)
+        self.assertIn("http://one:8766/display", str(raised.exception))
+        self.assertIn("http://three:8766/display", str(raised.exception))
+        self.assertNotIn("http://two:8766/display", str(raised.exception))
 
     def test_expired_request_is_rejected(self):
         headers = self.signed_headers("s" * 32, b"photo", timestamp="1000")

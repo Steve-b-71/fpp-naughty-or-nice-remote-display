@@ -111,6 +111,16 @@ class WorkerValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(worker.PluginError, "valid port"):
             worker.validate_settings(settings)
 
+    def test_remote_display_urls_validate_every_address(self):
+        self.assertEqual(
+            worker.remote_display_urls(" http://192.168.1.20 , http://[::1]:9000/ "),
+            ["http://192.168.1.20:8766/display", "http://[::1]:9000/display"],
+        )
+        for value in ("", "http://192.168.1.20,", ",http://192.168.1.20",
+                      "http://192.168.1.20, https://192.168.1.21"):
+            with self.subTest(value=value), self.assertRaises(worker.PluginError):
+                worker.remote_display_urls(value)
+
     def test_effect_arguments_use_fpp_timed_image_effect(self):
         args = worker.build_effect_arguments("Photo Matrix", 10, "/media/plugindata/photo.png")
         self.assertEqual(args, [
