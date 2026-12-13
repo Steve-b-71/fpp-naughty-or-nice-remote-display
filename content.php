@@ -18,7 +18,8 @@ const NON_DEFAULTS = array(
     'remoteEnabled' => false,
     'remoteUrl' => '',
     'sharedSecret' => '',
-    'receiverModel' => ''
+    'receiverModel' => '',
+    'receiverPort' => 8766
 );
 
 function non_h($value)
@@ -87,7 +88,8 @@ function non_validate_settings($input, &$errors)
         'remoteEnabled' => non_post_string($input, 'remoteEnabled') === '1',
         'remoteUrl' => non_post_string($input, 'remoteUrl'),
         'sharedSecret' => non_post_string($input, 'sharedSecret'),
-        'receiverModel' => non_post_string($input, 'receiverModel')
+        'receiverModel' => non_post_string($input, 'receiverModel'),
+        'receiverPort' => non_post_string($input, 'receiverPort')
     );
 
     if (!in_array($settings['role'], array('sender', 'receiver'), true)) {
@@ -155,8 +157,16 @@ function non_validate_settings($input, &$errors)
         } elseif ($settings['receiverModel'] === '') {
             $errors[] = 'Select the dedicated receiver Frame Buffer model.';
         }
+        if (!preg_match('/^[0-9]{1,5}$/', $settings['receiverPort']) ||
+            (int)$settings['receiverPort'] < 1 || (int)$settings['receiverPort'] > 65535) {
+            $errors[] = 'Receiver port must be a whole number from 1 to 65535.';
+        } else {
+            $settings['receiverPort'] = (int)$settings['receiverPort'];
+        }
         $settings['gpioPin'] = 0;
         $settings['liveViewGpioPin'] = 0;
+    } else {
+        $settings['receiverPort'] = NON_DEFAULTS['receiverPort'];
     }
     if ($settings['remoteEnabled']) {
         $remoteUrl = $settings['remoteUrl'];
@@ -280,7 +290,8 @@ function non_write_receiver_settings($settings, &$error)
         'role' => $settings['role'],
         'receiverSecret' => $settings['role'] === 'receiver' ? $settings['sharedSecret'] : '',
         'receiverModel' => $settings['role'] === 'receiver' ? $settings['receiverModel'] : '',
-        'duration' => $settings['duration']
+        'duration' => $settings['duration'],
+        'receiverPort' => $settings['receiverPort']
     );
     try {
         $temporary = $directory . '/receiver-settings.json.tmp.' . bin2hex(random_bytes(4));
@@ -769,6 +780,13 @@ function non_selected($actual, $expected)
                     <p class="help-block">Choose the dedicated disabled Frame Buffer mapped to this Display (Receiver)'s HDMI output.</p>
                 </div>
             </div>
+            <div class="form-group" data-role-field="receiver"<?php echo $pluginSettings['role'] !== 'receiver' ? ' hidden' : ''; ?>>
+                <label class="col-sm-3 control-label" for="receiverPort">Receiver TCP port</label>
+                <div class="col-sm-9">
+                    <input class="form-control" id="receiverPort" name="receiverPort" type="number" min="1" max="65535" step="1" value="<?php echo non_h($pluginSettings['receiverPort']); ?>"<?php echo $pluginSettings['role'] !== 'receiver' ? ' disabled' : ''; ?>>
+                    <p class="help-block">Default: 8766. Use the same port in the sender's receiver address.</p>
+                </div>
+            </div>
             <div class="form-group" data-role-field="sender"<?php echo $pluginSettings['role'] !== 'sender' ? ' hidden' : ''; ?>>
                 <label class="col-sm-3 control-label" for="remoteEnabled">Send photos to Display (Receiver)</label>
                 <div class="col-sm-9">
@@ -782,7 +800,7 @@ function non_selected($actual, $expected)
                 <label class="col-sm-3 control-label" for="remoteUrl">Display (Receiver) address</label>
                 <div class="col-sm-9">
                     <input class="form-control" id="remoteUrl" name="remoteUrl" type="url" maxlength="255" autocomplete="off" value="<?php echo non_h($pluginSettings['remoteUrl']); ?>" placeholder="http://192.168.1.20:8766"<?php echo $pluginSettings['role'] !== 'sender' ? ' disabled' : ''; ?>>
-                    <p class="help-block">Enter the Display (Receiver)'s HTTP address. TCP port 8766 must be reachable over your trusted LAN.</p>
+                    <p class="help-block">Enter the Display (Receiver)'s HTTP address and configured port. The port must be reachable over your trusted LAN.</p>
                 </div>
             </div>
             <div class="form-group">
@@ -880,7 +898,7 @@ function non_selected($actual, $expected)
     <hr>
     <h3>Status</h3>
     <?php if ($pluginSettings['role'] === 'receiver'): ?>
-        <p>Receiver role is active on TCP port 8766. Accepted photos are shown on the configured Frame Buffer model and removed automatically after the timed display.</p>
+        <p>Receiver role is configured for TCP port <?php echo non_h($pluginSettings['receiverPort']); ?>. Accepted photos are shown on the configured Frame Buffer model and removed automatically after the timed display.</p>
     <?php elseif ($workerBusy): ?>
         <p><strong>A capture or timed display is in progress.</strong> This page updates automatically.</p>
     <?php elseif (!empty($status['state'])): ?>

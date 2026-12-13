@@ -157,7 +157,51 @@ class RemoteReceiverTests(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            self.assertEqual(receiver_module.load_settings(settings_path), (secret, "Projector HDMI", 10))
+            self.assertEqual(receiver_module.load_settings(settings_path), (secret, "Projector HDMI", 10, 8766))
+
+    def test_receiver_port_validation_and_listener_address(self):
+        settings = {"role": "receiver", "receiverSecret": "s" * 32, "receiverModel": "Projector"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver-settings.json"
+            for value, expected in ((None, 8766), (1024, 1024), ("65535", 65535)):
+                if value is None:
+                    settings.pop("receiverPort", None)
+                else:
+                    settings["receiverPort"] = value
+                path.write_text(json.dumps(settings), encoding="utf-8")
+                self.assertEqual(receiver_module.listener_address(path, "0.0.0.0", 8766), ("0.0.0.0", expected))
+            for value in (0, 65536, True, "", "1.5", [], -1):
+                settings["receiverPort"] = value
+                path.write_text(json.dumps(settings), encoding="utf-8")
+                with self.assertRaisesRegex(receiver_module.RemoteDisplayError, "receiver port"):
+                    receiver_module.load_settings(path)
+                self.assertEqual(receiver_module.listener_address(path, "0.0.0.0", 8766), ("127.0.0.1", 8766))
+
+    def test_listener_rebinds_when_saved_port_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver-settings.json"
+            settings = {"role": "receiver", "receiverSecret": "s" * 32, "receiverModel": "Projector"}
+            path.write_text(json.dumps(settings), encoding="utf-8")
+            servers = [MagicMock(), MagicMock()]
+
+            def change_settings():
+                settings["receiverPort"] = 9876
+                path.write_text(json.dumps(settings), encoding="utf-8")
+
+            with patch.object(receiver_module, "configure_logging"), patch.object(
+                receiver_module.Receiver, "recover"
+            ), patch.object(receiver_module, "create_server", side_effect=servers) as create_server, patch.object(
+                receiver_module.threading, "Thread"
+            ), patch.object(receiver_module.time, "sleep", side_effect=[None, KeyboardInterrupt]            ), patch.object(receiver_module, "settings_signature") as signature:
+                signature.side_effect = lambda _path: 1 if signature.call_count == 1 else (change_settings() or 2)
+                self.assertEqual(receiver_module.main([
+                    "--settings", str(path), "--data-directory", directory,
+                    "--log", str(Path(directory) / "receiver.log"), "--port", "8766",
+                ]), 0)
+            self.assertEqual([call.kwargs["port"] for call in create_server.call_args_list], [8766, 9876])
+            servers[0].shutdown.assert_called_once()
+            servers[0].server_close.assert_called_once()
+            servers[1].server_close.assert_called_once()
 
     def test_receiver_rejects_replayed_photo_request(self):
         secret = "s" * 32

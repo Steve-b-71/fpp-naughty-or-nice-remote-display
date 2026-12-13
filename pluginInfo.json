@@ -80,7 +80,7 @@
       },
       {
         "kind": "service",
-        "what": "Installs and enables systemd services for the optional GPIO button and camera live view, plus a photo receiver that binds to TCP port 8766 only when configured as a receiver"
+        "what": "Installs and enables systemd services for the optional GPIO button and camera live view, plus a photo receiver that binds to a configurable TCP port (default 8766) on the network only when configured as a receiver"
       }
     ],
     "closedCode": false,

@@ -123,6 +123,41 @@ class CommandTests(unittest.TestCase):
             self.assertIn("Camera station role", result.stderr)
         self.assertEqual(CommandHandler.requests, [])
 
+    def test_receiver_port_is_validated_and_saved(self):
+        php = """
+            define('NON_COMMAND_MODE', true);
+            require $argv[1];
+            $input = json_decode($argv[2], true);
+            $errors = array();
+            $settings = non_validate_settings($input, $errors);
+            $error = '';
+            if (!$errors && !non_write_receiver_settings($settings, $error)) {
+                $errors[] = $error;
+            }
+            echo json_encode(array('errors' => $errors, 'settings' => $settings));
+        """
+        settings = {
+            "role": "receiver", "camera": "/dev/video0", "resolution": "640x480",
+            "model": "", "verdictMode": "random", "duration": "10",
+            "naughtyCaption": "Naughty", "niceCaption": "Nice", "frameStyle": "classic",
+            "gpioPin": "0", "liveViewGpioPin": "0", "sharedSecret": "s" * 32,
+            "receiverModel": "Projector", "receiverPort": "9876",
+        }
+        def validate():
+            result = subprocess.run(
+                ["php", "-r", php, str(self.plugin / "content.php"), json.dumps(settings)],
+                capture_output=True, text=True, check=True,
+            )
+            return json.loads(result.stdout)
+
+        result = validate()
+        self.assertEqual(result["errors"], [])
+        path = self.plugin.parent.parent / "plugindata" / "fpp-naughty-or-nice" / "receiver-settings.json"
+        self.assertEqual(json.loads(path.read_text())["receiverPort"], 9876)
+        for port in ("0", "65536", "1.5", ""):
+            settings["receiverPort"] = port
+            self.assertIn("Receiver port", " ".join(validate()["errors"]))
+
     def test_live_view_service_errors_are_reported(self):
         CommandHandler.response = {"ok": False, "message": "Camera busy."}
         result = self.run_command("start_live_view.sh")
