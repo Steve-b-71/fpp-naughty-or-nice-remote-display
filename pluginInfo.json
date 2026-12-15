@@ -30,8 +30,7 @@
       "fswebcam",
       "python3-pil",
       "fonts-dejavu-core",
-      "python3-gpiozero",
-      "python3-opencv"
+      "python3-gpiozero"
     ]
   },
   "privacy": {
