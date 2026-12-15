@@ -138,7 +138,7 @@ class LiveViewValidationTests(unittest.TestCase):
 
         self.assertEqual(result, {"active": False, "restoring": True})
         thread.assert_called_once()
-        self.assertIs(thread.call_args.kwargs["target"], service._resume_after_capture)
+        self.assertEqual(thread.call_args.kwargs["target"].__func__, service._resume_after_capture.__func__)
         thread.return_value.start.assert_called_once()
 
     def test_resume_waits_for_capture_lock_then_restarts_live_view(self):

@@ -1,5 +1,5 @@
 {
-  "repoName": "fpp-naughty-or-nice",
+  "repoName": "fpp-naughty-or-nice-remote-display",
   "name": "Naughty or Nice",
   "author": "Steve B-71",
   "description": "Captures camera photos on demand or from an optional Raspberry Pi GPIO button, displays Naughty-or-Nice overlays, and can send composed photos to a second authenticated FPP display.",
@@ -30,7 +30,8 @@
       "fswebcam",
       "python3-pil",
       "fonts-dejavu-core",
-      "python3-gpiozero"
+      "python3-gpiozero",
+      "python3-opencv"
     ]
   },
   "privacy": {
@@ -55,14 +56,14 @@
         "about": "visitors",
         "keptDays": 0,
         "canDelete": true,
-        "where": "plugindata/fpp-naughty-or-nice/ (Clear temporary files button)"
+        "where": "plugindata/fpp-naughty-or-nice-remote-display/ (Clear temporary files button)"
       },
       {
         "what": "Temporary received copies of composed photos",
         "about": "visitors",
         "keptDays": 0,
         "canDelete": true,
-        "where": "plugindata/fpp-naughty-or-nice/ on the configured receiving FPP"
+        "where": "plugindata/fpp-naughty-or-nice-remote-display/ on the configured receiving FPP"
       }
     ],
     "sensors": [
@@ -71,11 +72,11 @@
         "stored": true
       }
     ],
-    "remoteAccess": "Optional authenticated photo delivery to an operator-configured FPP on the local network. Requests use a shared HMAC-SHA256 secret; the secret itself is not transmitted.",
+    "remoteAccess": "lan",
     "systemChanges": [
       {
         "kind": "download",
-        "what": "Installs fswebcam, Pillow, DejaVu fonts, GPIO Zero, and OpenCV from Debian packages"
+        "what": "Installs fswebcam, Pillow, DejaVu fonts, GPIO Zero, and OpenCV as declared apt dependencies"
       },
       {
         "kind": "service",

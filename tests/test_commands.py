@@ -47,7 +47,7 @@ class CommandTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)
-        self.plugin = base / "media" / "plugins" / "fpp-naughty-or-nice"
+        self.plugin = base / "media" / "plugins" / "fpp-naughty-or-nice-remote-display"
         self.plugin.mkdir(parents=True)
         shutil.copy(ROOT / "content.php", self.plugin)
         shutil.copytree(ROOT / "commands", self.plugin / "commands")
@@ -94,7 +94,7 @@ class CommandTests(unittest.TestCase):
         result = self.run_command("take_photo.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("queued", result.stdout)
-        captured = self.plugin.parent.parent / "plugindata" / "fpp-naughty-or-nice" / "captured.json"
+        captured = self.plugin.parent.parent / "plugindata" / "fpp-naughty-or-nice-remote-display" / "captured.json"
         for _ in range(100):
             if captured.exists() and captured.stat().st_size:
                 break
@@ -152,7 +152,7 @@ class CommandTests(unittest.TestCase):
 
         result = validate()
         self.assertEqual(result["errors"], [])
-        path = self.plugin.parent.parent / "plugindata" / "fpp-naughty-or-nice" / "receiver-settings.json"
+        path = self.plugin.parent.parent / "plugindata" / "fpp-naughty-or-nice-remote-display" / "receiver-settings.json"
         self.assertEqual(json.loads(path.read_text())["receiverPort"], 9876)
         for port in ("0", "65536", "1.5", ""):
             settings["receiverPort"] = port

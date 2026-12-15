@@ -28,7 +28,7 @@ except ImportError:
     fcntl = None
 
 
-PLUGIN_NAME = "fpp-naughty-or-nice"
+PLUGIN_NAME = "fpp-naughty-or-nice-remote-display"
 API_BASE = "http://localhost/api"
 LIVE_VIEW_CONTROL_URL = "http://127.0.0.1:8765"
 MAX_DURATION_SECONDS = 60
@@ -58,7 +58,7 @@ def remote_display_url(value):
         hostname = parsed_url.hostname
         port = parsed_url.port
     except ValueError as error:
-        raise PluginError("Enter a valid second FPP address and port.") from error
+        raise PluginError("Enter a valid port in the second FPP address.") from error
     if (
         parsed_url.scheme != "http"
         or not hostname
@@ -736,7 +736,7 @@ def run_job(job_path, log_path, data_directory):
                 write_status(
                     directory,
                     "partial",
-                    "The local photo was displayed, but " + "; ".join(details) + ".",
+                    "The local photo was displayed locally, but " + "; ".join(details) + ".",
                     verdict,
                 )
                 return 1

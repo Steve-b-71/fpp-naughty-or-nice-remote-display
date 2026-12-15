@@ -1,6 +1,6 @@
 <?php
 
-const NON_PLUGIN_NAME = 'fpp-naughty-or-nice';
+const NON_PLUGIN_NAME = 'fpp-naughty-or-nice-remote-display';
 const NON_LIVE_VIEW_URL = 'http://127.0.0.1:8765';
 const NON_DEFAULTS = array(
     'role' => 'sender',
