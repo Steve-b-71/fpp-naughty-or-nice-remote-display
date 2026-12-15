@@ -4,7 +4,7 @@ A two-player FPP plugin for a Raspberry Pi camera station and a projector displa
 
 ## Compatibility and installation
 
-The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, `python3-gpiozero`, and `python3-opencv`) are declared in `pluginInfo.json` for FPP to install.
+The initial release targets FPP 10.5 and later within the same major version. Dependencies (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, and `python3-gpiozero`) are declared in `pluginInfo.json` for FPP to install; `python3-opencv` (live view only) is installed best-effort by the install script.
 
 The FPP Plugin Manager's catalog is maintained separately in [FalconChristmas/fpp-data/pluginList.json](https://github.com/FalconChristmas/fpp-data/blob/master/pluginList.json): creating a repository does not automatically add a plugin to that list. The players must have access to this repository to install it from its Git URL; to list the plugin in the Plugin Manager, submit it to the FPP data maintainers. On FPP 10.5, the UI level had to be set to **Developer** to expose the Git URL installation option. Installing through the FPP Plugin Manager handles the dependencies declared in `pluginInfo.json`; if you clone the repository manually instead, install its Debian packages (`fswebcam`, `python3-pil`, `fonts-dejavu-core`, `python3-gpiozero`, and `python3-opencv`) yourself.
 

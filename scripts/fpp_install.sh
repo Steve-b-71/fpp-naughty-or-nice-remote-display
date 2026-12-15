@@ -10,6 +10,14 @@ PLUGIN_DIR="${MEDIADIR}/plugins/${PLUGIN_NAME}"
 DATA_DIR="${MEDIADIR}/plugindata/${PLUGIN_NAME}"
 LOG_DIR="${MEDIADIR}/logs"
 
+# python3-opencv is only needed for the live camera view and is imported lazily,
+# so install it best-effort: a failure (e.g. an interrupted dpkg) must not
+# abort the whole plugin install.
+(
+    dpkg --configure -a || true
+    apt-get install -y python3-opencv
+) || echo "WARNING: could not install python3-opencv; live view will be unavailable until 'sudo apt-get install python3-opencv' succeeds."
+
 cat > "/etc/systemd/system/${PLUGIN_NAME}-gpio.service" <<EOF
 [Unit]
 Description=Naughty or Nice GPIO photo trigger
